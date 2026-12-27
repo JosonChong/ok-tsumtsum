@@ -1,10 +1,16 @@
-# ok-tsumtsum
+<div align="center">
 
-[English](../README.md) · [繁體中文](README.zh-TW.md) · **简体中文** · [日本語](README.ja.md)
+<img src="../icons/icon.png" width="88" alt="">
+
+# ok-tsumtsum
 
 在电脑的 Android 模拟器上自动玩 Disney Tsum Tsum，你去忙别的，它帮你赚金币、收爱心。
 
-![角色页面](images/tsums.zh-CN.png)
+<a href="../README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>简体中文</b> · <a href="README.ja.md">日本語</a>
+
+<img src="images/round.webp" width="28%" alt="莱特耶尔队长的一局"> <img src="images/app.png" width="69%" alt="应用界面">
+
+</div>
 
 ## 功能
 
@@ -27,22 +33,24 @@
 
 使用 5>4 和 +Coin、技能等级 6 的实测结果：
 
-| 角色 | 每分钟金币 | 局数 |
-|---|---:|---:|
-| 巴斯光年队长 | 3,460 | 14 |
-| 绝地武士卢克 | 2,660 | 2 |
-| 时尚帽子米奇 | 2,510 | 5 |
-| 司机史迪奇 | 2,050 | 5 |
-| 蕾伊与 BB-8 | 1,830 | 3 |
-| 化装舞会马雷乌斯 | 1,740 | 2 |
-| 冰雪女王艾莎 | 1,580 | 3 |
-| 毁灭博士 | 1,560 | 4 |
-| 艾莎与雪宝（技能等级 5） | 1,470 | 3 |
-| 萝丝 | 1,290 | 2 |
+| | 角色 | 每分钟金币 | 局数 |
+|---|---|---:|---:|
+| <img src="../src/game/tsums/lightyear.png" height="36" alt=""> | 巴斯光年队长 | **3,460** | 14 |
+| <img src="../src/game/tsums/luke.png" height="36" alt=""> | 绝地武士卢克 | **2,660** | 2 |
+| <img src="../src/game/tsums/hatmickey.png" height="36" alt=""> | 时尚帽子米奇 | **2,510** | 5 |
+| <img src="../src/game/tsums/stitch.png" height="36" alt=""> | 司机史迪奇 | **2,050** | 5 |
+| <img src="../src/game/tsums/rey.png" height="36" alt=""> | 蕾伊与 BB-8 | **1,830** | 3 |
+| <img src="../src/game/tsums/malleus.png" height="36" alt=""> | 化装舞会马雷乌斯 | **1,740** | 2 |
+| <img src="../src/game/tsums/snowqueen.png" height="36" alt=""> | 冰雪女王艾莎 | **1,580** | 3 |
+| <img src="images/doom.png" height="36" alt=""> | 毁灭博士 | **1,560** | 4 |
+| <img src="../src/game/tsums/elsaolaf.png" height="36" alt=""> | 艾莎与雪宝（技能等级 5） | **1,470** | 3 |
+| <img src="../src/game/tsums/rose.png" height="36" alt=""> | 萝丝 | **1,290** | 2 |
 
 已计入 +Coin 的平均加成，已扣除道具费用（每局约 2,300），并包含菜单时间。绝地武士路克需要[详细说明](details.md)中的倾斜功能。
 
 你自己的数据会显示在角色页面。角色还没有专属脚本？同一页有一段文字，可以交给你的 AI 代理来写。
+
+![角色页面](images/tsums.zh-CN.png)
 
 ## 注意事项
 

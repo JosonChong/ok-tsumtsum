@@ -1,10 +1,16 @@
-# ok-tsumtsum
+<div align="center">
 
-[English](../README.md) · **繁體中文** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+<img src="../icons/icon.png" width="88" alt="">
+
+# ok-tsumtsum
 
 在電腦的 Android 模擬器上自動玩 Disney Tsum Tsum，你去忙別的，它幫你賺金幣、收愛心。
 
-![角色頁面](images/tsums.zh-TW.png)
+<a href="../README.md">English</a> · <b>繁體中文</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+
+<img src="images/round.webp" width="28%" alt="萊特耶爾隊長的一局"> <img src="images/app.png" width="69%" alt="App 畫面">
+
+</div>
 
 ## 功能
 
@@ -27,22 +33,24 @@
 
 使用 5>4 和 +Coin、技能等級 6 的實測結果：
 
-| 角色 | 每分鐘金幣 | 局數 |
-|---|---:|---:|
-| 巴斯光年隊長 | 3,460 | 14 |
-| 絕地武士路克 | 2,660 | 2 |
-| 時尚帽子米奇 | 2,510 | 5 |
-| 司機史迪奇 | 2,050 | 5 |
-| 芮與 BB-8 | 1,830 | 3 |
-| 化裝舞會馬雷烏斯 | 1,740 | 2 |
-| 冰雪女王艾莎 | 1,580 | 3 |
-| 末日博士 | 1,560 | 4 |
-| 艾莎與雪寶（技能等級 5） | 1,470 | 3 |
-| 蘿絲 | 1,290 | 2 |
+| | 角色 | 每分鐘金幣 | 局數 |
+|---|---|---:|---:|
+| <img src="../src/game/tsums/lightyear.png" height="36" alt=""> | 巴斯光年隊長 | **3,460** | 14 |
+| <img src="../src/game/tsums/luke.png" height="36" alt=""> | 絕地武士路克 | **2,660** | 2 |
+| <img src="../src/game/tsums/hatmickey.png" height="36" alt=""> | 時尚帽子米奇 | **2,510** | 5 |
+| <img src="../src/game/tsums/stitch.png" height="36" alt=""> | 司機史迪奇 | **2,050** | 5 |
+| <img src="../src/game/tsums/rey.png" height="36" alt=""> | 芮與 BB-8 | **1,830** | 3 |
+| <img src="../src/game/tsums/malleus.png" height="36" alt=""> | 化裝舞會馬雷烏斯 | **1,740** | 2 |
+| <img src="../src/game/tsums/snowqueen.png" height="36" alt=""> | 冰雪女王艾莎 | **1,580** | 3 |
+| <img src="images/doom.png" height="36" alt=""> | 末日博士 | **1,560** | 4 |
+| <img src="../src/game/tsums/elsaolaf.png" height="36" alt=""> | 艾莎與雪寶（技能等級 5） | **1,470** | 3 |
+| <img src="../src/game/tsums/rose.png" height="36" alt=""> | 蘿絲 | **1,290** | 2 |
 
 已計入 +Coin 的平均加成，已扣除道具費用（每局約 2,300），並包含選單時間。絕地武士路克需要[詳細說明](details.md)中的傾斜功能。
 
 你自己的數據會顯示在角色頁面。角色還沒有專屬腳本？同一頁有一段文字，可以交給你的 AI 代理來寫。
+
+![角色頁面](images/tsums.zh-TW.png)
 
 ## 注意事項
 

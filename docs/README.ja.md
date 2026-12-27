@@ -1,10 +1,16 @@
-# ok-tsumtsum
+<div align="center">
 
-[English](../README.md) · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · **日本語**
+<img src="../icons/icon.png" width="88" alt="">
+
+# ok-tsumtsum
 
 PCのAndroidエミュレーターでツムツムを自動プレイ。ほかのことをしている間に、コインとハートを集めます。
 
-![ツムのページ](images/tsums.ja.png)
+<a href="../README.md">English</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b>
+
+<img src="images/round.webp" width="28%" alt="キャプテンライトイヤーでのプレイ"> <img src="images/app.png" width="69%" alt="アプリの画面">
+
+</div>
 
 ## できること
 
@@ -27,22 +33,24 @@ PCのAndroidエミュレーターでツムツムを自動プレイ。ほかの�
 
 5>4と+Coinあり、スキルレベル6での実測です：
 
-| ツム | 1分あたりのコイン | プレイ数 |
-|---|---:|---:|
-| キャプテンライトイヤー | 3,460 | 14 |
-| ジェダイルーク | 2,660 | 2 |
-| おしゃれハットミッキー | 2,510 | 5 |
-| 運転士スティッチ | 2,050 | 5 |
-| レイ&BB-8 | 1,830 | 3 |
-| マスカレードドレス マレウス | 1,740 | 2 |
-| スノークイーン エルサ | 1,580 | 3 |
-| ドクター・ドゥーム | 1,560 | 4 |
-| エルサ&オラフ（スキルレベル5） | 1,470 | 3 |
-| ローズ | 1,290 | 2 |
+| | ツム | 1分あたりのコイン | プレイ数 |
+|---|---|---:|---:|
+| <img src="../src/game/tsums/lightyear.png" height="36" alt=""> | キャプテンライトイヤー | **3,460** | 14 |
+| <img src="../src/game/tsums/luke.png" height="36" alt=""> | ジェダイルーク | **2,660** | 2 |
+| <img src="../src/game/tsums/hatmickey.png" height="36" alt=""> | おしゃれハットミッキー | **2,510** | 5 |
+| <img src="../src/game/tsums/stitch.png" height="36" alt=""> | 運転士スティッチ | **2,050** | 5 |
+| <img src="../src/game/tsums/rey.png" height="36" alt=""> | レイ&BB-8 | **1,830** | 3 |
+| <img src="../src/game/tsums/malleus.png" height="36" alt=""> | マスカレードドレス マレウス | **1,740** | 2 |
+| <img src="../src/game/tsums/snowqueen.png" height="36" alt=""> | スノークイーン エルサ | **1,580** | 3 |
+| <img src="images/doom.png" height="36" alt=""> | ドクター・ドゥーム | **1,560** | 4 |
+| <img src="../src/game/tsums/elsaolaf.png" height="36" alt=""> | エルサ&オラフ（スキルレベル5） | **1,470** | 3 |
+| <img src="../src/game/tsums/rose.png" height="36" alt=""> | ローズ | **1,290** | 2 |
 
 +Coin の平均ボーナスを含み、アイテム代（1プレイ約 2,300）を引き、メニューの時間も含めた値です。ジェダイ ルークには[詳細](details.md)にある傾き機能が必要です。
 
 自分の記録は「ツム」のページに出ます。専用スクリプトがないツムは、同じページの文章をAIエージェントに渡せば作ってもらえます。
+
+![ツムのページ](images/tsums.ja.png)
 
 ## ご注意
 
