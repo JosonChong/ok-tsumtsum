@@ -1160,6 +1160,30 @@ def test_no_bubble_is_left_at_the_end(tmp_path, left, popped):
     ''')) == popped
 
 
+def test_the_phone_is_held_upright_during_the_whole_round(tmp_path):
+    host = make_host(tmp_path, FakeDevice())
+    assert host.run('''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        ts.skillType = playBetter.use('luke');
+        ts.isRunning = true;
+        var now = 5000, looks = 0, held = [];
+        Date.now = function () { return now; };
+        __tilt = function (a, b) { held.push([a, b].join('')); };
+        ts.checkSkillReadiness = function () { return 'far'; };
+        ts.tap = ts.linkChains = ts.sleep = function () {};
+        ts.scanBoardQuick = function () {
+            now += 600;
+            if (++looks === 6) this.isRunning = false;
+            var board = [];
+            board.chains = [];
+            return board;
+        };
+        ts.playRound();
+        held.join();
+    ''') == 'down,down'
+
+
 def test_a_skill_started_between_the_chains_is_played(tmp_path):
     host = make_host(tmp_path, FakeDevice())
     result = host.run('''

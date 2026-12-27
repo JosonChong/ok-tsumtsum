@@ -257,7 +257,7 @@ var playBetter;
   // Upstream's round takes three screenshots per look at the board. Here one does for everything.
   Tsum.prototype.playRound = function () {
     var burst = this.skillType === 'burst' || this.skillType === 'burst_bubbles';
-    var barren = 0;
+    var barren = 0, upright = Date.now();
     this.red = null;
     for (this.runTimes = 0; this.isRunning; this.runTimes++) {
       var img = this.screenshot(), playing = isPlaying(this, img);
@@ -272,6 +272,10 @@ var playBetter;
         continue;
       }
       this.lastVisitedPages[ready ? 'gameSkillActive' : 'gameSkillInactive'] = true;
+      if (Date.now() - upright > 1000) {  // BlueStacks lets go when another window is clicked, and all Tsums float up
+        __tilt('down');
+        upright = Date.now();
+      }
 
       var board = this.scanBoardQuick();
       if (board.dark && this.mashed && Date.now() - this.mashed < MASHED && tsum && tsum.skill) {
