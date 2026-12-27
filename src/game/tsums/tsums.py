@@ -9,18 +9,27 @@ import re
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 logger = logging.getLogger(__name__)
 FOLDER = Path(__file__).parent
 UPSTREAM = FOLDER.parents[2] / 'script' / 'upstream'
 NAMES = {'gaston': 'Gaston ガストン', 'lightyear': 'Captain Lightyear キャプテンライトイヤー',
          'luke': 'Jedi Luke ジェダイルーク', 'chernabog': 'Night Chernabog 闇夜の魔人チェルナボーグ',
-         'stitch': 'Driver Stitch 運転士スティッチ', 'rey': 'Rey & BB-8 レイ&BB-8'}
+         'stitch': 'Driver Stitch 運転士スティッチ', 'rey': 'Rey & BB-8 レイ&BB-8',
+         'malleus': 'Masquerade Dress Malleus マスカレードドレス マレウス', 'rose': 'Rose ローズ・D・ブケイター',
+         'hatmickey': 'Fashion Hat Mickey おしゃれハットミッキー',
+         'snowqueen': 'Snow Queen Elsa スノークイーン エルサ', 'elsaolaf': 'Elsa & Olaf エルサ&オラフ'}
 LEVELS = {'lightyear': 6}  # Tsums whose script depends on the skill level, and the level until it's set
 HEAD = 845, 1595, 120, 105  # left, top, width, height of the head on the button, 1080 pixels wide
 EDGE = (785, 1590), (785, 1650), (785, 1710), (830, 1738), (980, 1738), (1030, 1710), (1030, 1650)  # of the button
 MARGIN = 12  # pixels it may be off
 SAME = 0.9
+SPOT = 32  # how much one spot may differ; costumes of one character differ by 46 or more, the same Tsum by 19 at most
+SKILL_BUTTON = 85, 1575, 170, 160  # during a round: left, top, width, height around the head on the skill button
+FACE = slice(30, 95), slice(18, 102)  # of a picture: the part without background
+SMALLER = {'rey': .74, 'elsaolaf': .74}  # on the skill button; two Tsums share it
+BUBBLE = slice(0, 30), slice(75, None)  # of the store, over the corner of the head
 
 
 def crop(frame, margin=0):
@@ -29,6 +38,20 @@ def crop(frame, margin=0):
         frame = cv2.resize(frame, (1080, round(frame.shape[0] / scale)), interpolation=cv2.INTER_AREA)
     x, y, w, h = HEAD
     return frame[y - margin:y + h + margin, x - margin:x + w + margin]
+
+
+def same(area, picture):
+    """How much this Tsum looks like the one in the picture, 0 if it's another one. Two costumes of a character can
+    look alike as a whole, but not in the spot with the crown or the hat."""
+    places = cv2.matchTemplate(area, picture, cv2.TM_CCOEFF_NORMED)
+    _, score, _, (x, y) = cv2.minMaxLoc(places)
+    if score < SAME:
+        return 0
+    height, width = picture.shape[:2]
+    here, there = (cv2.blur(p.astype(np.float32), (13, 13)) for p in (area[y:y + height, x:x + width], picture))
+    difference = np.abs(here - there).max(2)
+    difference[BUBBLE] = 0
+    return score if difference.max() < SPOT else 0
 
 
 def on_button(frame):
@@ -93,11 +116,24 @@ class Tsums:
 
     def recognize(self, frame):
         area = crop(frame, MARGIN)
-        scores = {name: float(cv2.matchTemplate(area, picture, cv2.TM_CCOEFF_NORMED).max())
-                  for name, picture in self.pictures.items()}
-        same = [name for name in scores if scores[name] >= SAME]
+        scores = {name: same(area, picture) for name, picture in self.pictures.items()}
+        found = [name for name in scores if scores[name]]
         # One that has a script now may have been remembered before it had one.
-        return max([n for n in same if n in NAMES] or same, key=scores.get, default=None)
+        return max([n for n in found if n in NAMES] or found, key=scores.get, default=None)
+
+    def in_round(self, frame):
+        """The own Tsum by its head on the skill button. None: something covers it, or it isn't known."""
+        x, y, w, h = SKILL_BUTTON
+        scale = frame.shape[1] / 1080
+        area = frame[round(y * scale):round((y + h) * scale), round(x * scale):round((x + w) * scale)]
+        area = cv2.resize(area, (w, h), interpolation=cv2.INTER_AREA)
+        scores = {}
+        for name, picture in self.pictures.items():
+            size = SMALLER.get(name, .82)
+            face = cv2.resize(picture[FACE], None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
+            scores[name] = cv2.matchTemplate(area, face, cv2.TM_CCOEFF_NORMED).max()
+        best = max(scores, key=scores.get)
+        return best if scores[best] >= SAME else None
 
     def see(self, frame, skill_type):
         """The own Tsum on the home page. A new one is remembered together with skill_type."""

@@ -20,15 +20,15 @@ sys.path.insert(0, str(ROOT))
 import cv2
 import numpy as np
 
-from src.robotmon import settings
-from src.robotmon.board import SIZE, find_circles, is_dark
-from src.robotmon.device import Device
-from src.robotmon.host import Host
+from src.game import settings
+from src.game.board import SIZE, find_circles, is_dark
+from src.game.device import Device
+from src.game.host import Host
 
 ROUNDS = ROOT / 'data' / 'rounds'
 OFF = {'receiveHeartsOneByOne': False, 'receiveAllHearts': False, 'sendHeartsAuto': False, 'unlockLevelHoursWait': 0,
        'autobuyBoxes': 0, 'tsumMonitorUrl': '', 'tsumAppRestartFrequency': 0, 'langTaiwan': False,
-       'autoPlayGame': True, 'betterPlay': True, 'unlockWhenSeen': False}
+       'autoPlayGame': True, 'betterPlay': True, 'unlockWhenSeen': False, 'collectRewards': False}
 
 
 class Done(Exception):

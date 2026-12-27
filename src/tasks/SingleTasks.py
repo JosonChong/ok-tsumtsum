@@ -3,7 +3,8 @@ import re
 
 from ok import Icon
 
-from src.tasks.GameTask import BETTER, MAX_RESTARTS, OVERRIDE, STUCK_MINUTES, UNLOCK, GameTask
+from src.tasks.GameTask import (BETTER, COINS, MAX_RESTARTS, MEMORY, MINUTES, OVERRIDE, ROUNDS, STUCK_MINUTES, UNLOCK,
+                                GameTask)
 
 HEARTS = ('receiveHeartsOneByOne', 'receiveAllHearts', 'sendHeartsAuto')
 PULLS = 'Number Of Tsums To Pull'
@@ -20,13 +21,22 @@ class PlayTask(GameTask):
         self.add_setting(BETTER, True, 'Recognizes the Tsums better and makes chains as long as possible. '
                          'Also recognizes your own Tsum: one with a script of its own (see the page Tsums) ignores '
                          'Skill Type. Off = the original way, with Maximum Chain Number.')
-        self.add_setting(OVERRIDE, False, 'Uses the Skill Type above even for a Tsum that has a '
-                         'script or a Skill Type of its own on the page Tsums.')
+        self.add_setting(OVERRIDE, False, 'Uses the Skill Type above even for a Tsum that has a script or a Skill Type of '
+                         'its own on the page Tsums.')
+        self.move_after(OVERRIDE, 'Skill Type')
+        self.move_after(BETTER)  # some others depend on it
         self.add_setting(UNLOCK, False, 'With Better Playing: when the results of a round show a locked level. '
                          'Costs coins. Then Unlock Level every hours can be 0.')
+        self.only_with = {'Pause When Calculating': (BETTER, False), 'Maximum Chain Number': (BETTER, False),
+                          UNLOCK: (BETTER, True)}
         self.add_setting(STUCK_MINUTES, 20, 'No progress for this long. The game closing, freezing or '
                          'not responding is noticed sooner. 0 = off, also for those. Works while playing.')
         self.add_setting(MAX_RESTARTS, 3, 'Then the task stops and alerts you.')
+        self.add_setting(MEMORY, 6, 'BlueStacks uses more graphics memory after every round, until the graphics card '
+                         'crashes. Restarts it between two rounds at this much. 0 = off.')
+        self.add_setting(ROUNDS, 0, 'Stops and tells you after this many. 0 = no limit.')
+        self.add_setting(MINUTES, 0, 'Plays the round to its end first. 0 = no limit.')
+        self.add_setting(COINS, 0, 'Looks at your coins before each round. 0 = no limit.')
 
     def run(self):
         self.run_game({**self.script_settings(), **dict.fromkeys(HEARTS, False), 'autoPlayGame': True})

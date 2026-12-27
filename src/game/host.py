@@ -1,4 +1,4 @@
-"""Runs a Robotmon script (plain JavaScript) with Robotmon's functions implemented in Python."""
+"""Runs the original script (plain JavaScript) with the functions it needs implemented in Python."""
 import json
 import logging
 import os
@@ -13,11 +13,13 @@ import cv2
 import numpy as np
 import quickjs
 
-from src.robotmon.board import SIZE, Board, find_bubbles, is_red, linked, longest_chain, neighbours, plan_chains
-from src.robotmon.images import ImageStore, crop_resize
-from src.robotmon.tilt import Tilt, install
-from src.robotmon.tsums import tsums
-from src.robotmon.watchdog import ALIVE_URL, Screen
+from src.game import buttons, coins
+from src.game.board import GLOWING, SIZE, Board, find_bubbles, is_red, linked, longest_chain, neighbours, plan_chains
+from src.game.coins import Rounds
+from src.game.images import ImageStore, crop_resize
+from src.game.tilt import Tilt, install
+from src.game.tsums import tsums
+from src.game.watchdog import ALIVE_URL, Screen
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ SAME_SCREEN = 0.1  # seconds a screenshot can be used again during a round if no
 LOCK = cv2.imread(str(Path(__file__).parent / 'lock.png'), cv2.IMREAD_GRAYSCALE)
 BACK = 1  # how many links of a held chain can be undone: the game takes back only the last one
 STILL = 14  # the places found on a board that stands still differ by 7-9 from look to look
-STORAGE = '/robotmon'  # what the script sees; kept in a folder on the PC
+STORAGE = '/storage'  # what the script sees; kept in a folder on the PC
 
 
 def has_lock(frame):
@@ -52,11 +54,12 @@ class Host:
     sleep(seconds) and check() come from the app: they block while paused and raise to stop the
     script. The exception is re-raised from every later call, so a try/catch in the script can't
     swallow it, and finally leaves run() unchanged. on_alive() is called when the script reports
-    progress to its monitor URL. screen is told what the script sees.
+    progress to its monitor URL. screen is told what the script sees. on_page(name, frame, rounds) is called
+    for each page the script finds between rounds, with the number of rounds played so far.
     """
 
     def __init__(self, device, storage, log=print, sleep=time.sleep, check=lambda: None, on_alive=lambda: None,
-                 screen=None):
+                 screen=None, on_page=lambda name, frame, rounds: None):
         self.device = device
         self.storage = Path(storage).resolve()
         self.storage.mkdir(parents=True, exist_ok=True)
@@ -64,6 +67,10 @@ class Host:
         self._log, self._sleep, self._check = log, sleep, check
         self._on_alive = on_alive
         self._screen = screen or Screen()
+        self._on_page = on_page
+        self._exit = buttons.Exit()
+        self._level_read = set()  # Tsums whose skill level was looked up since the start
+        self._seen, self._played = None, 0  # the last picture, rounds since the start
         self._abort = None
         self._screen_size = None
         self._board = None  # set during a round of the better way of playing
@@ -74,6 +81,7 @@ class Host:
         self._all = np.zeros((0, 2))  # every Tsum at the last look
         self._tilt = None
         self.tsums = tsums.Tsums(self.storage / 'tsums')
+        self.rounds = Rounds(self.storage / 'rounds.jsonl')
 
     # -- script lifecycle ---------------------------------------------------------------------
     def run(self, command):
@@ -89,6 +97,7 @@ class Host:
             context.eval((Path(__file__).parent / 'pages.js').read_text('utf-8'))
             context.eval((Path(__file__).parent / 'pull.js').read_text('utf-8'))
             context.eval((Path(__file__).parent / 'play.js').read_text('utf-8'))
+            context.eval((Path(__file__).parent / 'rewards.js').read_text('utf-8'))
             for name in tsums.NAMES:
                 context.eval((tsums.FOLDER / f'{name}.js').read_text('utf-8'))
             return context.eval(command)
@@ -98,7 +107,10 @@ class Host:
             raise ScriptError(str(e)) from e
         finally:
             self.images.clear()
+            if self._board is not None:  # stopped in the middle of a round
+                self.rounds.cancel()
             self.end_round()
+            self.rounds.save()
 
     def _guard(self, name, function):
         def call(*args):
@@ -123,7 +135,12 @@ class Host:
             '__imageColor': images.color,
             '__houghCircles': lambda *a: json.dumps(images.hough_circles(*a)),
             '__httpClient': self.http,
-            '__page': self._screen.page,
+            '__page': self.page,
+            '__wayOut': self.way_out,
+            '__secondsLeft': self.seconds_left,
+            '__pauseButton': lambda: buttons.pause(self.device.screenshot()),
+            '__button': lambda says: self.place(buttons.find(self.device.screenshot(), says)),
+            '__rewardMarks': lambda: json.dumps([dict(zip('xy', p)) for p in buttons.reward_marks(self.device.screenshot())]),
             '__newRound': self.new_round,
             '__endRound': self.end_round,
             '__lockSeen': self.lock_seen,
@@ -136,8 +153,12 @@ class Host:
             '__installTilt': self.install_tilt,
             '__lastTsum': lambda: self.tsums.last,
             '__whichTsum': self.which_tsum,
+            '__tsumInRound': self.tsum_in_round,
+            '__dontCount': self.rounds.cancel,
             '__skillType': self.tsums.skill_type,
             '__skillLevel': self.tsums.level,
+            '__itemsChosen': lambda: self.rounds.items(self.device.screenshot()),
+            '__readLevel': self.read_level,
             '__isRed': lambda *area: bool(is_red(crop_resize(self.frame(), *area, SIZE, SIZE))),
             'sleep': self.sleep,
             'getScreenshot': lambda: images.add(self.frame().copy()),
@@ -177,25 +198,52 @@ class Host:
     def screenshot_modify(self, x, y, width, height, out_width, out_height, _quality=100):
         return self.images.add(crop_resize(self.frame(), x, y, width, height, out_width, out_height))
 
+    def way_out(self):
+        """Where to tap to leave a page the script doesn't know, '' for the back key."""
+        frame = self.device.screenshot()
+        place = self._exit.next(frame)
+        if self._exit.tries == 4:  # nothing helped so far: keep the picture, to add the page
+            folder = self.storage / 'unknown'
+            folder.mkdir(exist_ok=True)
+            cv2.imwrite(str(folder / f'{len(list(folder.iterdir())) % 20}.png'), frame)
+        return self.place(place)
+
+    @staticmethod
+    def place(point):
+        return json.dumps(dict(zip('xy', point))) if point else ''
+
     def frame(self):
         """The screen. During a round, checks right after each other share one screenshot."""
         if self._board is None:
             frame = self.device.screenshot()
             self._screen.look(frame)
+            self._seen = frame
+            self.rounds.look(frame)
             if self._watch_locks and not self._lock_seen:
                 self._lock_seen = has_lock(frame)
             return frame
         if self._frame is None or time.monotonic() > self._frame_until:
             self._frame = self.device.screenshot()
             self._screen.look(self._frame)
+            self.rounds.look(self._frame)
             self._frame_until = time.monotonic() + SAME_SCREEN
         return self._frame
+
+    def page(self, name):
+        """The script looked for a page: its name, or '' if it knows none."""
+        self._screen.page(name)
+        if self._board is None:
+            if one := self.rounds.page(name, self._seen):
+                bonus = f', {one["after"]:,} with the bonus' if one['after'] else ''
+                self._log(f'{one["before"]:,} coins{bonus}, {one["seconds"]} s')
+            self._on_page(name, self._seen, self._played)
 
     # -- playing ------------------------------------------------------------------------------
     def new_round(self, kinds):
         self._board = Board(int(kinds))
         self._frame = None
         self._watch_locks = self._lock_seen = False
+        self.rounds.start(self.tsums.last)
 
     def which_tsum(self, skill_type):
         """The player's own Tsum on the home page, None while that is still moving."""
@@ -214,6 +262,28 @@ class Host:
             self._log(f'My Tsum: {tsums.NAMES.get(name, name)}')
         return name
 
+    def tsum_in_round(self):
+        """The same during a round that is already running, '' if it isn't known."""
+        self.tsums.load()
+        for _ in range(6):  # a falling Tsum may cover the button
+            if name := self.tsums.in_round(self.device.screenshot()):
+                self._log(f'My Tsum: {tsums.NAMES.get(name, name)}')
+                return name
+            self._sleep(0.25)
+        return ''
+
+    def read_level(self, name):
+        """The skill level on the page of the Tsums. Does the script still have to open that page?"""
+        if name not in tsums.LEVELS or name in self._level_read:
+            return False
+        if self._screen.last_page == 'TsumsPage':
+            self._level_read.add(name)
+            level = coins.skill_level(self.device.screenshot())
+            if level and level != self.tsums.level(name):
+                self._log(f'Skill level of {tsums.english(name)}: {level}')
+                self.tsums.set_level(name, level)
+        return True
+
     def install_tilt(self):
         if install():
             self._log('Tilting is now set up in BlueStacks. Turn on the gyro option of the game and restart it.')
@@ -225,7 +295,9 @@ class Host:
     def end_round(self):
         if self._tilt is not None:
             self._tilt.hold()
+        self._played += self._board is not None
         self._board = self._frame = None
+        self.rounds.end()
         self._watch_locks = True  # the results show for 2 seconds which Tsums can't level up
 
     def lock_seen(self):
@@ -233,17 +305,24 @@ class Host:
         seen, self._lock_seen = self._lock_seen, False
         return seen
 
-    def plan_chains(self, x, y, width, height, long_in_red=False, mine_first=False, head='null', reach=0):
+    def plan_chains(self, x, y, width, height, long_in_red=False, mine_first=False, head='null', reach=0, glow=''):
         """Positions are 0-1 within the given area; chains are lists of indexes into tsums."""
         frame, board = self.frame(), self._board
-        points, kinds = board.read(crop_resize(frame, x, y, width, height, SIZE, SIZE))
+        image = crop_resize(frame, x, y, width, height, SIZE, SIZE)
+        points, kinds = board.read(image, glow=glow)
         scale = width / 1080
         left, top, size = (int(v * scale) for v in json.loads(head) or MY_TSUM)
         icon = frame[int(y - 465 * scale) + top:, int(x) + left:][:size, :size]
-        mine = board.which(icon) if min(icon.shape[:2]) == size else -1
+        mine = GLOWING if GLOWING in kinds else board.which(icon) if min(icon.shape[:2]) == size else -1
         chains = plan_chains(points, kinds, reach or REACH, mine=mine, only_long=bool(long_in_red) and board.red, mine_first=bool(mine_first))
-        return json.dumps({'dark': board.dark, 'red': board.red, 'tsums': [[float(px / SIZE), float(py / SIZE), int(k)] for (px, py), k in zip(points, kinds)],
+        return json.dumps({'dark': board.dark, 'red': board.red,
+                           'tsums': [[float(px / SIZE), float(py / SIZE), int(k)] for (px, py), k in zip(points, kinds)],
                            'chains': [[int(i) for i in chain] for chain in chains]})
+
+    def seconds_left(self):
+        """The clock of the round on the last screenshot, 99 if it can't be read."""
+        left = None if self._frame is None else coins.seconds_left(self._frame)
+        return 99 if left is None else left
 
     def find_bubbles(self, x, y, width, height):
         image = crop_resize(self.frame(), x, y, width, height, SIZE, SIZE)

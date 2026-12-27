@@ -1,4 +1,4 @@
-// Robotmon's global functions on top of the Python host (see host.py).
+// The global functions of the script on top of the Python host (see host.py).
 // quickjs callbacks only return plain values, so structured results travel as JSON.
 var console = {};
 (function () {
@@ -22,6 +22,6 @@ function houghCircles(img, method, dp, minDist, p1, p2, minR, maxR) {
 function httpClient(method, url, body, headers) {
   return __httpClient(method, url, body || '', JSON.stringify(headers || {}));
 }
-// Robotmon's own paid notification service: not available here.
+// The original's paid notification service: not available here.
 function getUserPlan() { return -1; }
 function sendNormalMessage() { return ''; }

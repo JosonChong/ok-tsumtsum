@@ -8,9 +8,9 @@ from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
                                QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
-from src.robotmon import settings
-from src.robotmon.host import ROOT
-from src.robotmon.tsums import tsums
+from src.game import coins, settings
+from src.game.host import ROOT
+from src.game.tsums import tsums
 from src.tasks.GameTask import STORAGE
 
 COPY, COPIED = 'Copy', 'Copied ✓'
@@ -27,8 +27,9 @@ class TsumTab(CustomTab):
         self.folder = Path(folder)
         self.memory = None
         self.skill = next(s for s in settings.load()[1] if s.key == 'skillType')
-        self.now, self.note = QLabel(), QLabel()
+        self.now, self.note, self.coins = QLabel(), QLabel(), QLabel()
         self.note.setWordWrap(True)
+        self.coins.setWordWrap(True)
         self.list = QListWidget()
         self.list.setIconSize(QSize(44, 44))
         self.list.setFixedWidth(350)
@@ -42,7 +43,7 @@ class TsumTab(CustomTab):
         self.code.setFont(QFont('Consolas', 10))
         self.code.setMinimumHeight(480)
         right = QVBoxLayout()
-        for widget in (self.note, self.choice, self.level, self.code):
+        for widget in (self.coins, self.note, self.choice, self.level, self.code):
             right.addWidget(widget)
         content = QWidget()
         row = QHBoxLayout(content)
@@ -106,12 +107,16 @@ class TsumTab(CustomTab):
     def reload(self):
         self.memory = tsums.Tsums(self.folder)
         last = self.memory.last
+        self.earned = coins.results(self.folder.parent / 'rounds.jsonl')
         self.now.setText(self.tr('Playing with: {name}').format(name=self.title(last)) if last else
                          self.tr('The app recognizes your Tsum on the home page when it starts a round.'))
         self.list.clear()
-        for name in [*tsums.NAMES, *self.memory.learned]:
+        best = sorted([*tsums.NAMES, *self.memory.learned],
+                      key=lambda n: -self.earned[n]['minute'] if n in self.earned else float('inf'))
+        for name in best:
             folder = tsums.FOLDER if name in tsums.NAMES else self.folder
-            item = QListWidgetItem(QIcon(str(folder / f'{name}.png')), self.title(name) + (' ★' if name == last else ''))
+            item = QListWidgetItem(QIcon(str(folder / f'{name}.png')), self.title(name) + (' ★' if name == last else '')
+                                   + self.per_minute(name))
             item.setData(Qt.UserRole, name)
             self.list.addItem(item)
         shared = QListWidgetItem(self.tr(SHARED))
@@ -127,6 +132,20 @@ class TsumTab(CustomTab):
         names = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
         self.list.setCurrentRow(names.index(last) if last in names else 0)
 
+    def per_minute(self, name):
+        if name not in self.earned:
+            return ''
+        return '\n' + self.tr('{coins} coins / min').format(coins=f"{self.earned[name]['minute']:,}")
+
+    def show_earned(self, name):
+        earned = self.earned.get(name)
+        self.coins.setVisible(bool(earned))
+        if earned:
+            self.coins.setText(self.tr(
+                'Last {rounds} rounds, on average: {before} coins before the +Coin bonus, {after} with it, {seconds} s '
+                'with menus. The items are taken off the coins per minute.').format(
+                **{key: f'{value:,}' for key, value in earned.items()}))
+
     def title(self, name):
         if name not in tsums.NAMES:
             return f'Tsum {name[4:]}'
@@ -137,6 +156,7 @@ class TsumTab(CustomTab):
             return
         self.show_prompt()
         name = item.data(Qt.UserRole)
+        self.show_earned(name)
         learned = name in self.memory.learned
         self.choice.setVisible(learned)
         self.level.setVisible(name in tsums.LEVELS)
@@ -155,12 +175,16 @@ class TsumTab(CustomTab):
             return
         file = tsums.FOLDER / f'{name}.js' if name else tsums.FOLDER.parent / 'play.js'
         special = self.tr('Only what is special about this Tsum. The rest is in "{shared}".').format(shared=self.tr(SHARED))
-        self.note.setText(f'{file}\n{special}' if name else str(file))
+        shown = file.relative_to(ROOT)
+        self.note.setText(f'{shown}\n{special}' if name else str(shown))
         self.code.setPlainText(file.read_text('utf-8'))
 
     def show_original(self, skill_type):
         note = self.tr('How the original script uses this skill. Your Tsum plays like this with the Skill Type '
                        '"{title}".').format(title=self.tr(self.skill.to_ui(skill_type)))
+        if skill_type.startswith('block_') and skill_type != 'block_pair_tsum':
+            note += '\n' + self.tr('The app has no picture of this Tsum. Play one round with it: it then appears at the '
+                                   'top of this list, and you choose this Skill Type for it there, once.')
         if skill_type in REPLACED:
             note = self.tr('How the original script uses this skill. With Better Playing, {name} has a better one '
                            'above.').format(name=self.title(REPLACED[skill_type]))

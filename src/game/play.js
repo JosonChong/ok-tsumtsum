@@ -9,6 +9,8 @@ var playBetter;
   var on = false;
   var tsum = null, own = '', forced = '', looking = false;  // the script of the own Tsum, and the Skill Type setting
   var LONG = 7;  // like board.py
+  var fresh = false, resumed = false;  // nothing done yet; playing a round that was already running
+  var ENDS = 4;  // seconds left when the last bubbles are popped
   var SETTLE = 200;  // ms after linking, for Tsums to start falling
   var MASHED = 4000;  // ms after a tap on the skill button; the animation is bright first, then dark
   var LOOK = 130;  // ms between two looks that are compared: pictures come faster than Tsums move
@@ -22,6 +24,7 @@ var playBetter;
   start = function (settings) {
     playBetter(settings.betterPlay);
     unlock = !!settings.unlockWhenSeen;
+    fresh = !!settings.autoPlayGame;
     own = settings.skillType;
     forced = settings.playStyle || (settings.overrideSkillType ? 'any' : '');
     var name = forced || __lastTsum();
@@ -43,8 +46,13 @@ var playBetter;
   //                     (a function can tell when, and return another place to tap)
   //   ownFirst          link the own Tsum before all others, so that the skill is ready sooner
   //   head()            its head on the skill button, if it isn't in the middle: left, top, size
+  //   glow              during the skill different Tsums can be linked together: the outline is 'green' or 'gold'
   //   reach()           how far apart it can be linked now, 0: as usual
   playBetter.tsums = {};
+  playBetter.BURST = {  // any Tsum whose skill only has to be started
+    mash: function () { return !(this.noSkillLastFeverSec > 0); },
+    ownFirst: true
+  };
   function value(game, option) { return typeof option === 'function' ? option.call(game) : option; }
   playBetter.LOOK = LOOK;
   playBetter.SETTLE = 100;  // after linking; no pause at all or 200 ms clears no more
@@ -57,28 +65,172 @@ var playBetter;
     var script = playBetter.tsums[name];
     tsum = on && script || null;  // the original way only takes the Skill Type
     if (script && (on || script.skillType !== 'no_skill')) return script.skillType;
-    return __skillType(name) || own;
+    var skill = __skillType(name) || own;
+    if (on && !script && skill === 'burst') tsum = playBetter.BURST;
+    return skill;
   }
   playBetter.use = useTsum;
 
+  function wearing(game, name) {
+    game.skillType = useTsum(name);
+    game.skillLevel = __skillLevel(name) || game.skillLevel;
+  }
+
+  // Some scripts depend on the skill level: once after the start, it is read from the page of the Tsums.
+  function readLevel(name) {
+    if (!__readLevel(name)) return false;
+    this.tap({x: 900, y: 1650});
+    this.sleep(1500);
+    if (this.findPage(2, 3000) === 'TsumsPage') {
+      this.sleep(500);
+      __readLevel(name);
+      this.tap(Page.TsumsPage.back);
+      this.sleep(1500);
+    }
+    return true;
+  }
+
   // On the way to a round the home page shows the own Tsum.
   var upstreamFind = Tsum.prototype.findPageObject;
+  // Pages that only have to be closed. Still there after a while: an event moved their button, or it only looks
+  // like that page. Then it counts as unknown.
+  var CLOSES = ['TodayMissions', 'TodayMission', 'ScorePage', 'ProfilePage', 'SquarePage', 'FriendInfo', 'LevelUp',
+                'HighScore', 'ClosePage', 'ReceiveSkillTicket', 'ReceivePremiumTicket', 'ExtraUpdate', 'MagicalTime'];
+  var shown = '', since = 0;
+  function stays(name) {
+    if (name !== shown) {
+      shown = name;
+      since = Date.now();
+    }
+    return CLOSES.indexOf(name) >= 0 && Date.now() - since > 20000;
+  }
+
   Tsum.prototype.findPageObject = function (times, timeout) {
     var page = upstreamFind.call(this, times, timeout);
+    if (page && stays(page.name)) page = null;
     __page(page ? page.name : '');
     if (looking && page && page.name === 'FriendPage') {
       var name = __whichTsum(own);
       if (name) {
         looking = false;
-        this.skillType = useTsum(name);
-        this.skillLevel = __skillLevel(name) || this.skillLevel;
+        wearing(this, name);
+        if (on && tsum && readLevel.call(this, name)) wearing(this, name);
       }
     }
     return page;
   };
 
+  var upstreamItems = Tsum.prototype.checkGameItem;
+  Tsum.prototype.checkGameItem = function () {
+    upstreamItems.call(this);
+    __itemsChosen();
+  };
+
+  // Events bring pages nobody knows yet. The original taps the same places forever, this looks for a button.
+  Tsum.prototype.exitUnknownPage = function () {
+    var place = __wayOut();
+    if (place) this.tap(JSON.parse(place));
+    else keycode('KEYCODE_BACK', 50);
+    this.sleep(500);
+  };
+
+  // From one round to the next as fast as the game allows. The original sleeps for as long as the slowest phone needs.
+  var upstreamGo = Tsum.prototype.goGamePlayingPage;
+  Tsum.prototype.goGamePlayingPage = function () {
+    if (!on || this.isStartupPhase) return upstreamGo.call(this);
+    var lost = 0, started = 0;  // looks at unknown screens in a row; when the round was started
+    var last = '', times = 0;  // the same page again and again: its button doesn't work
+    while (this.isRunning) {
+      if (lost % 8 === 0 && !this.isAppOn()) this.startApp();
+      var found = this.findPageObject(1, 0), page = found ? found.name : 'unknown';
+      log(this.logs.currentPage, page, 'play');
+      if (page === 'unknown') {
+        lost++;
+        if (Date.now() - started < 8000) {  // loading
+          this.sleep(200);
+        } else if (lost > 12 || lost % 4 === 0) {
+          this.exitUnknownPage();
+        } else {  // the results: a tap shows them at once, the next one closes them
+          this.tap(Button.gameQuestionCancel);
+          this.tap(Button.gameQuestionCancel2);
+          this.tap(Button.outClose);
+          this.sleep(400);
+        }
+        continue;
+      }
+      lost = 0;
+      times = page === last ? times + 1 : 0;
+      last = page;
+      if (times > 5 && page !== 'GamePlaying') {
+        this.exitUnknownPage();
+      } else if (page === 'GamePlaying') {
+        if (this.findPage(1, 500) === 'GamePlaying') return;
+      } else if (page === 'FriendPage') {
+        this.lastVisitedPages.gameFriend = true;
+        this.tap(found.next);
+        this.leave(page, 3000);
+      } else if (page === 'StartPage') {
+        this.sleep(300);
+        this.checkGameItem();
+        this.sendMoneyInfo();
+        this.lastVisitedPages.gameStart = true;
+        this.tap(Button.outStart);
+        this.leave(page, 5000);
+        started = Date.now();
+      } else if (page === 'GamePause') {
+        this.tap(found.next);
+        this.sleep(500);
+      } else {
+        this.tap(found.back);
+        if (page === 'ClosePage') this.tap({x: 310, y: 1588 - 140});
+        this.sleep(700);
+      }
+    }
+  };
+
+  // Waits until this page is gone, not longer than ms.
+  Tsum.prototype.leave = function (page, ms) {
+    var end = Date.now() + ms;
+    while (this.isRunning && Date.now() < end && this.findPage(1, 0) === page) this.sleep(100);
+  };
+
+  // 3 seconds between two rounds in the original; hearts and the like still come first when it's their time.
+  var upstreamTask = TaskController.prototype.newTask;
+  TaskController.prototype.newTask = function (name, run, interval) {
+    var args = Array.prototype.slice.call(arguments);
+    if (on && name === 'taskPlayGameQuick') args[2] = 300;
+    args[1] = function () {
+      if (name !== 'requestTsumMonitor') finishRound();
+      return run.apply(this, arguments);
+    };
+    return upstreamTask.apply(this, args);
+  };
+
+  // Started in the middle of a round: that one is played first. Hearts, rewards and the like begin on the home page,
+  // and on their way there they would give it up.
+  function finishRound() {
+    if (!fresh) return;
+    fresh = false;
+    var page = ts.findPage(1, 2000);
+    if (page === 'ClosePage') {  // the pause menu can look like that; closing it goes on with the round
+      ts.tap(Page.ClosePage.back);
+      ts.sleep(1000);
+      page = ts.findPage(1, 2000);
+    }
+    if (page !== 'GamePlaying' && page !== 'GamePause') return;
+    log('A round is running, playing it to its end');
+    resumed = true;
+    try {
+      ts.taskPlayGameQuick();
+    } finally {
+      resumed = false;
+    }
+  }
+
   Tsum.prototype.taskPlayGameQuick = function () {
     if (!on) {
+      if (resumed) this.goGamePlayingPage();
+      if (resumed && !forced) wearing(this, __tsumInRound());
       looking = !forced;
       return upstreamRound.call(this);
     }
@@ -89,8 +241,10 @@ var playBetter;
     looking = !forced;
     this.goGamePlayingPage();
     looking = false;
+    if (resumed && !forced) wearing(this, __tsumInRound());
     log(this.logs.fastGaming);
     __newRound(this.tsumCount);
+    if (resumed) __dontCount();  // only a part of it, and nobody knows what its items cost
     __tilt('down');  // with the gyro option of the game on, Tsums would float without this
     try {
       if (tsum && tsum.roundStart) tsum.roundStart.call(this);
@@ -184,8 +338,15 @@ var playBetter;
     }, this);
     if (!this.clearBubbles) return this.maybeAutoTapSkill(board);
     if (tsum && tsum.keep) keep = tsum.keep.call(this, bubbles);
+    // After the round the game pops the ones that are left one by one, 3 seconds each.
+    var most = GameBubbleConfig.maxTaps;
+    if (__secondsLeft() <= ENDS) {
+      keep = 0;
+      GameBubbleConfig.maxTaps = 99;
+    }
     this.gameBubbles = bubbles.slice(0, Math.max(bubbles.length - keep, 0));
     this.popGameBubbles();
+    GameBubbleConfig.maxTaps = most;
     this.maybeAutoTapSkill(board);
   };
 
@@ -224,8 +385,19 @@ var playBetter;
     return at;
   };
 
+  var upstreamConfirm = Tsum.prototype.confirmGameOver;
+  Tsum.prototype.confirmGameOver = function () { return on ? this.isOver() : upstreamConfirm.call(this); };
+
   Tsum.prototype.isOver = function () {
-    if (this.handleLongSkillAnimations) return this.confirmGameOver();
+    // Whatever a skill shows, the pause button is yellow during a round and blue after it.
+    for (var blue = 0, look = 0; look < 6 && this.isRunning; look++) {
+      var button = __pauseButton();
+      if (button === 'yellow') return false;
+      blue = button === 'blue' ? blue + 1 : 0;
+      if (blue === 2) return this.findPage(1, 0) !== 'GamePause';
+      this.sleep(150);
+    }
+    if (this.handleLongSkillAnimations) return upstreamConfirm.call(this);
     this.sleep(500);
     var page = this.findPage(1, 2500);
     return page !== 'GamePlaying' && page !== 'GamePause';
@@ -263,7 +435,8 @@ var playBetter;
     }, this);
     var half = Config.tsumWidth / 2;
     var read = JSON.parse(__planChains(this.playOffsetX, this.playOffsetY, this.playWidth, this.playHeight, !!(tsum && tsum.onlyLong),
-      !!(tsum && tsum.ownFirst), JSON.stringify(tsum && value(this, tsum.head) || null), tsum && value(this, tsum.reach) || 0));
+      !!(tsum && tsum.ownFirst), JSON.stringify(tsum && value(this, tsum.head) || null), tsum && value(this, tsum.reach) || 0,
+      tsum && tsum.glow || ''));
     var board = read.tsums.map(function (t) {
       return {tsumIdx: String(t[2]), x: t[0] * Config.screenResize - half, y: t[1] * Config.screenResize - half};
     });

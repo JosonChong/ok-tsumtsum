@@ -106,6 +106,10 @@ class Screen:
             self._unknown = now
         self._page, self._asked = name, now
 
+    @property
+    def last_page(self):
+        return self._page
+
     def problem(self):
         # Other known pages may stand still, for example while waiting for hearts.
         if self._page in ('', 'GamePlaying') and self._looked - self._changed > self.FROZEN:

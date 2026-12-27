@@ -5,7 +5,7 @@ import re
 
 import quickjs
 
-from src.robotmon.host import UPSTREAM
+from src.game.host import UPSTREAM
 
 # settings.js is a jQuery page; only its `settings` array and VERSION are needed.
 PAGE_STUB = '''
@@ -62,10 +62,10 @@ class Setting:
                         if self.key != 'skillType' or not key.startswith('block_') or key == 'block_pair_tsum']
         parts = []
         if self.min is not None:
-            parts.append(f'{self.min}–{self.max}.')
+            parts.append(f'{self.min}–{self.max}' + '.' * (self.key in NOTES))
         if self.key in NOTES:
             parts.append(NOTES[self.key])
-        self.description = ' '.join(p for p in parts if p)
+        self.description = ' '.join(parts)
 
     def to_ui(self, value):
         """Script value -> what the settings page shows."""

@@ -250,6 +250,21 @@ class Device:
             reconnect(self.adb)
             return self.adb.shell(command, **options)
 
+    def answers(self, serial):
+        """Has the emulator at this address started? Uses it from then on."""
+        try:
+            adb = self.adb._client.device(serial)
+            if ':' in serial:
+                adb._client.connect(serial, timeout=5)
+            if adb.shell('getprop sys.boot_completed', timeout=5).strip() != '1':
+                return False
+        except Exception as e:  # still starting
+            logger.debug('no answer yet: %s', e)
+            return False
+        self.touch.close()
+        self.adb, self.touch, self._recorder = adb, Touch(adb), None
+        return True
+
     def touch_down(self, x, y):
         self.touch.send(f'touch down {int(x)} {int(y)}')
         self._down = int(x), int(y)

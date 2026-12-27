@@ -1,4 +1,4 @@
-"""Robotmon's image functions (images are handed to the script as integer handles)."""
+"""The script's image functions (images are handed to the script as integer handles)."""
 import base64
 import os
 import threading
@@ -104,7 +104,7 @@ class ImageStore:
         a, b = self.get(first), self.get(second)
         if a.shape != b.shape:
             return 0.0
-        # Robotmon doesn't document its formula. 1 - RMS difference behaves like the documented
+        # The original doesn't document its formula. 1 - RMS difference behaves like the documented
         # examples (unrelated screens ~0.6, same picture > 0.98).
         diff = a.astype(np.float32) - b.astype(np.float32)
         return float(1 - np.sqrt(np.mean(diff * diff)) / 255)
@@ -122,7 +122,7 @@ class ImageStore:
             file.write(data.tobytes())
 
     def open(self, path) -> int:
-        """0 when the file is missing or isn't an image, as in Robotmon."""
+        """0 when the file is missing or isn't an image, as in the original."""
         try:
             image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
         except (OSError, cv2.error):

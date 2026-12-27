@@ -17,14 +17,14 @@ import numpy as np
 import pytest
 
 from src.config import config
-from src.robotmon import settings
-from src.robotmon.board import Board, plan_chains
-from src.robotmon.device import Device, DeviceError, decode_screencap
-from src.robotmon.host import ROOT, Host, ScriptError
-from src.robotmon import tilt as tilting
-from src.robotmon.tilt import Tilt, has_control, install
-from src.robotmon.tsums import tsums
-from src.robotmon.watchdog import ALIVE_URL, GameStuck, Health, Screen, Watchdog, send_discord
+from src.game import bluestacks, buttons, coins, settings
+from src.game.board import GLOWING, Board, find_circles, glowing, plan_chains
+from src.game.device import Device, DeviceError, decode_screencap
+from src.game.host import ROOT, Host, ScriptError
+from src.game import tilt as tilting
+from src.game.tilt import Tilt, has_control, install
+from src.game.tsums import tsums
+from src.game.watchdog import ALIVE_URL, GameStuck, Health, Screen, Watchdog, send_discord
 from src.tasks import GameTask, SingleTasks, TsumTask
 from tools import translate
 
@@ -59,8 +59,17 @@ class FakeDevice:
 @pytest.fixture(autouse=True)
 def no_real_keys(monkeypatch):
     """The tests must not press keys in the BlueStacks that may be running here."""
-    monkeypatch.setattr('src.robotmon.host.Tilt', lambda: SimpleNamespace(hold=lambda *directions: True))
-    monkeypatch.setattr('src.robotmon.host.install', lambda: False)
+    monkeypatch.setattr('src.game.host.Tilt', lambda: SimpleNamespace(hold=lambda *directions: True))
+    monkeypatch.setattr('src.game.host.install', lambda: False)
+
+
+def unknown_tsum():
+    """The home page with a Tsum that has no script: a green Elsa."""
+    screen = cv2.imread(str(SCREENS / 'ranking_jp.png'))
+    x, y, w, h = tsums.HEAD
+    head = screen[y - 10:y + h + 10, x - 10:x + w + 10]
+    head[:] = 255 - head[:, ::-1]
+    return screen
 
 
 def make_host(tmp_path, device=None, **kwargs):
@@ -125,7 +134,7 @@ def test_files_stay_in_storage(tmp_path):
     assert host.device.commands == []  # nothing was sent to the emulator
     host.run('execute("rm -r " + getStoragePath() + "/tsum_record")')
     assert not (host.storage / 'tsum_record').exists()
-    for bad in ('/robotmon/../../x', '/sdcard/x'):
+    for bad in ('/storage/../../x', '/sdcard/x'):
         with pytest.raises(ValueError):
             host.local_path(bad)
 
@@ -599,7 +608,7 @@ def test_a_link_that_failed_twice_is_not_tried_again(tmp_path):
     host._own, host._path = np.concatenate([held, others]), [0, 1, 2, 3, 4, 5]
     host._free = lambda image, done, before: before
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr('src.robotmon.host.linked', lambda image, points: np.arange(len(points)) < 3)
+        patch.setattr('src.game.host.linked', lambda image, points: np.arange(len(points)) < 3)
         ways = [json.loads(host.check_chain(0, 465, 1080, 1080))['path'] for _ in range(3)]
     ways = [(np.array(way) * 400).round().tolist() for way in ways]
     assert ways == [others[:3].tolist(), others[3:].tolist(), others[3:].tolist()]
@@ -705,7 +714,7 @@ def test_a_chain_in_a_corner_goes_back_and_takes_the_rest(tmp_path):
     host._own, host._path = np.concatenate([held, others]), list(range(5))
     host._free = lambda image, done, before: before
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr('src.robotmon.host.linked', lambda image, points: np.arange(len(points)) < 5)
+        patch.setattr('src.game.host.linked', lambda image, points: np.arange(len(points)) < 5)
         check = json.loads(host.check_chain(0, 465, 1080, 1080))
     assert np.allclose(np.array(check['back']) * 400, held[[3]])
     assert np.allclose(np.array(check['path']) * 400, others)
@@ -796,7 +805,7 @@ def test_jedi_luke_tilts_only_during_his_skill(tmp_path):
 
 
 def test_own_tsum_is_recognized_and_remembered(tmp_path):
-    screen = cv2.imread(str(SCREENS / 'ranking_jp.png'))
+    screen = unknown_tsum()
     x, y, w, h = tsums.HEAD
     memory = tsums.Tsums(tmp_path)
     for name in tsums.NAMES:
@@ -844,7 +853,9 @@ def test_skill_type_and_level_belong_to_the_tsum(tmp_path, better, override, pic
     screen = cv2.imread(str(SCREENS / 'ranking_jp.png'))
     x, y, w, h = tsums.HEAD
     screen[y:y + h, x:x + w] = cv2.imread(str(tsums.FOLDER / f'{picture}.png'))
-    host = make_host(tmp_path, SimpleNamespace(screenshot=lambda: screen, touch=None))
+    tapped = []
+    host = make_host(tmp_path, SimpleNamespace(screenshot=lambda: screen, touch=None, touch_down=lambda *at: tapped.append(at),
+                                               touch_up=lambda *at: None), sleep=lambda seconds: None)
     page = tsums.Tsums(host.tsums.folder)  # the page Tsums, after the task has started
     page.set_level('lightyear', 4)
     values = {s.key: s.default for s in settings.load()[1]} | {
@@ -864,6 +875,7 @@ def test_skill_type_and_level_belong_to_the_tsum(tmp_path, better, override, pic
         result;
     ''' % json.dumps(values))
     assert json.loads(result) == [skill, level]
+    assert len(tapped) == (skill == 'block_cpt_ly_s' and better)  # tried to open the page with the skill level
 
 
 def test_a_task_only_offers_skill_types_for_any_tsum():
@@ -871,8 +883,48 @@ def test_a_task_only_offers_skill_types_for_any_tsum():
     assert skill.choices == ['Burst', 'Burst bubbles', 'Pair Tsum', 'No Skill']
     assert skill.to_script('Moana') == 'block_moana_s'  # one that was chosen before still works
     tasks = app_tasks()
-    assert 'Skill Level' not in tasks['PlayTask'].default_config
+    names = list(tasks['PlayTask'].default_config)
+    assert 'Skill Level' not in names and names[names.index('Skill Type') + 1] == 'Skill Type For Every Tsum'
     assert tasks['PlayTask'].config_type['Skill Type']['options'] == skill.choices
+
+
+def test_different_tsums_that_glow_are_linked_together():
+    image = cv2.imread(str(SCREENS / 'malleus_glow.jpg'))  # his skill: 4 characters with a green outline
+    points = find_circles(image)
+    on = points[glowing(image, points)]
+    # Outlined ones by eye, then ones that only lie next to them.
+    for x, y in [(231, 118), (152, 184), (207, 213), (331, 143), (165, 243), (294, 248)]:
+        assert np.hypot(*(on - (x, y)).T).min() < 12
+    for x, y in [(147, 142), (120, 276), (256, 217), (258, 295), (120, 237)]:
+        assert np.hypot(*(on - (x, y)).T).min() > 12
+    board = Board()
+    points, kinds = board.read(image, glow='green')
+    chains = plan_chains(points, kinds, 90, mine=GLOWING, mine_first=True)
+    assert len(chains[0]) >= 6 and all(kinds[chains[0]] == GLOWING)
+    assert GLOWING not in Board().read(image)[1]
+
+
+def test_settings_that_do_nothing_are_greyed_out(tmp_path):
+    from ok.ui.qt.tasks.config_form import ConfigForm
+    from ok.util.config import Config
+    from PySide6.QtWidgets import QApplication
+    from src.gui import greyed
+    app = QApplication.instance() or QApplication(['test', '-platform', 'offscreen'])
+    assert app is not None
+    greyed.install()
+    task = app_tasks()['PlayTask']
+    form = ConfigForm(task, Config('PlayTask', task.default_config, folder=str(tmp_path)), task.default_config,
+                      task.config_description, task.config_type)
+    better = form.config_widget_by_key['Better Playing'].switch_button
+
+    def usable():
+        return [form.config_widget_by_key[name].isEnabled() for name in (
+            'Maximum Chain Number', 'Pause When Calculating', 'Unlock Levels When Seen', 'Use Fan')]
+    assert usable() == [False, False, True, True]
+    better.setChecked(False)
+    assert usable() == [True, True, False, True]
+    better.setChecked(True)
+    assert usable() == [False, False, True, True]
 
 
 def test_own_chain_can_go_first():
@@ -888,7 +940,7 @@ def test_the_tab_shows_each_script(tmp_path):
     app = QApplication.instance() or QApplication(['test', '-platform', 'offscreen'])
     from src.gui.TsumTab import TsumTab
     memory = tsums.Tsums(tmp_path)
-    memory.see(cv2.imread(str(SCREENS / 'ranking_jp.png')), 'block_moana_s')
+    memory.see(unknown_tsum(), 'block_moana_s')
     tab = TsumTab(tmp_path)
     assert tab.list.count() == len(tsums.NAMES) + 3 + len(tab.skill.options) and 'Tsum 1' in tab.now.text()
     assert tab.choice.currentText() == tab.skill.to_ui('block_moana_s')
@@ -923,7 +975,7 @@ def test_the_tab_shows_each_script(tmp_path):
 
 
 def test_a_bouncing_button_is_not_learned_as_a_new_tsum(tmp_path):
-    still = cv2.imread(str(SCREENS / 'ranking_jp.png'))
+    still = unknown_tsum()
     x, y, w, h = tsums.HEAD
     small = still.copy()
     small[y:y + h, x:x + w] = 255 - small[y:y + h, x:x + w]
@@ -1089,6 +1141,25 @@ def test_a_tsums_own_skill_is_played(tmp_path, name):
     assert int(used) >= 1, kind
 
 
+@pytest.mark.parametrize('left, popped', [(30, 2), (4, 3), (0, 3)])
+def test_no_bubble_is_left_at_the_end(tmp_path, left, popped):
+    """The game pops them one by one after the round, which takes 3 seconds each."""
+    host = make_host(tmp_path, FakeDevice())
+    assert int(host.run(f'''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.use('any');
+        __secondsLeft = function () {{ return {left}; }};
+        ts.clearBubbles = true;
+        ts.gameBubbles = [{{x: 10, y: 10}}, {{x: 90, y: 50}}, {{x: 50, y: 90}}];
+        ts.holdTsums = function () {{ return {{x: 1, y: 1}}; }};
+        ts.maybeAutoTapSkill = ts.tap = tapUp = function () {{}};
+        ts.popGameBubbles = function () {{ popped = this.gameBubbles.length; }};
+        ts.linkChains([[[0, 0], [1, 1], [2, 2]]], {{}});
+        popped;
+    ''')) == popped
+
+
 def test_a_skill_started_between_the_chains_is_played(tmp_path):
     host = make_host(tmp_path, FakeDevice())
     result = host.run('''
@@ -1141,7 +1212,7 @@ def texts_of_the_app():
         for name in ('COPY', 'COPIED', 'SHARED', 'PROBLEMS'):
             value = getattr(module, name, '')
             found |= set(value.values()) if isinstance(value, dict) else {value}
-    found |= set(re.findall(r"finish\('(.+?)'\)", (ROOT / 'src/robotmon/pull.js').read_text('utf-8')))
+    found |= set(re.findall(r"finish\('(.+?)'\)", (ROOT / 'src/game/pull.js').read_text('utf-8')))
     for file in (ROOT / 'src').rglob('*.py'):
         for node in ast.walk(ast.parse(file.read_text('utf-8'))):
             if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) and \
@@ -1159,3 +1230,351 @@ def test_every_text_is_translated():
             assert sorted(re.findall(r'{\w+}', other)) == sorted(re.findall(r'{\w+}', english)), other
     for file, data in translate.files().items():
         assert file.read_bytes() == data, 'run tools/translate.py'
+
+
+def result_screens():
+    """A whole screen with the counter at the end of a round, and one with its results."""
+    during, result = np.zeros((1920, 1080, 3), np.uint8), np.zeros((1920, 1080, 3), np.uint8)
+    during[280:366, 300:700] = cv2.imread(str(SCREENS / 'coins_during.png'))
+    result[840:1150, 240:840] = cv2.imread(str(SCREENS / 'coins_result.png'))
+    return during, result
+
+
+def test_coins_are_read_from_the_screen():
+    during, result = result_screens()
+    assert coins.read(coins._cut(during, coins.DURING)) == 16796
+    assert coins.read(coins._cut(result, coins.RESULT)) == 25194
+    assert coins.read(coins._cut(cv2.resize(during, (540, 960), interpolation=cv2.INTER_AREA), coins.DURING)) == 16796
+    assert coins.read(np.zeros((86, 320, 3), np.uint8)) is None
+    assert coins.item_costs(cv2.imread(str(SCREENS / 'items_jp.jpg'))) == 2300  # 5>4 and +Coin
+    for name, owned in (('ranking_jp', 6452915), ('home_rey_jp', 99999999), ('all_hearts_jp', 2184896),
+                        ('out_of_coins_jp', None)):
+        assert coins.owned(cv2.imread(str(SCREENS / f'{name}.png'))) == owned
+
+
+def test_the_clock_of_the_round_is_read():
+    clocks = cv2.imread(str(SCREENS / 'clocks.png'))  # also dark, and light blue for the last seconds
+    x, y, w, h = coins.CLOCK
+    seen = []
+    for i in range(clocks.shape[1] // w):
+        frame = np.zeros((1920, 1080, 3), np.uint8)
+        frame[y:y + h, x:x + w] = clocks[:, i * w:(i + 1) * w]
+        seen.append(coins.seconds_left(frame))
+    assert seen == [15, 3, 1, 2, 0, 12]
+    assert coins.seconds_left(np.zeros((1920, 1080, 3), np.uint8)) is None
+
+
+def play_round(rounds, clock, seconds=150):
+    during, result = result_screens()
+    rounds.items(cv2.imread(str(SCREENS / 'items_jp.jpg')))
+    rounds.start('hatmickey')
+    for _ in range(3):
+        clock.now += seconds / 3
+        rounds.look(during)
+    rounds.end()
+    clock.now += 1
+    rounds.look(result)
+    return rounds.page('FriendPage', result)
+
+
+def test_what_a_round_earned_is_remembered(tmp_path):
+    clock = Clock()
+    rounds = coins.Rounds(tmp_path / 'rounds.jsonl', clock)
+    done = play_round(rounds, clock)
+    assert (done['before'], done['after'], done['cost'], done['seconds']) == (16796, 25194, 2300, 150 + coins.MENUS)
+    clock.now += 3600  # something else in between
+    assert play_round(rounds, clock)['seconds'] == 150 + coins.IDLE
+    rounds.start('hatmickey')  # stopped in the middle
+    rounds.cancel()
+    assert rounds.save() is None
+    with (tmp_path / 'rounds.jsonl').open('a') as file:
+        file.write('{"tsum": "hatm')  # the PC was switched off
+    earned = coins.results(tmp_path / 'rounds.jsonl')['hatmickey']
+    assert earned == {'rounds': 2, 'before': 16796, 'after': 25194, 'seconds': 200,
+                      'minute': round((25194 - 2300) / 200 * 60)}
+    assert coins.results(tmp_path / 'none') == {}
+
+
+def test_a_huge_bonus_does_not_make_a_tsum_look_good(tmp_path):
+    file = tmp_path / 'rounds.jsonl'
+    file.write_text('\n'.join(json.dumps({'tsum': 'gaston', 'time': 0, 'seconds': 60, 'before': 1000, 'after': after,
+                                          'cost': 0}) for after in (1100, 1300, 51000)))
+    assert coins.results(file)['gaston']['minute'] == 1200  # 1.1 and 1.3 on average, without the x51
+    with file.open('a') as more:
+        for tsum, after in (('luke', None), ('rey', 1000)):  # result not seen, and played without +Coin
+            more.write('\n' + json.dumps({'tsum': tsum, 'time': 0, 'seconds': 60, 'before': 1000, 'after': after, 'cost': 0}))
+    earned = coins.results(file)
+    assert earned['luke']['minute'] == 1200 and earned['rey']['minute'] == 1000
+
+
+def test_the_tsums_page_shows_the_coins(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(['test', '-platform', 'offscreen'])
+    from src.gui.TsumTab import TsumTab
+    (tmp_path / 'rounds.jsonl').write_text(json.dumps({'tsum': 'lightyear', 'time': 0, 'seconds': 180, 'before': 9000,
+                                                       'after': 12000, 'cost': 2300}))
+    tab = TsumTab(tmp_path / 'tsums')
+    texts = [tab.list.item(i).text() for i in range(tab.list.count())]
+    assert 'Captain Lightyear\n3,233 coins / min' in texts
+    tab.list.setCurrentRow(texts.index('Captain Lightyear\n3,233 coins / min'))
+    assert '9,000 coins before the +Coin bonus' in tab.coins.text() and not tab.coins.isHidden()
+    tab.list.setCurrentRow(texts.index('Gaston'))
+    assert tab.coins.isHidden()
+    assert app
+
+
+@pytest.mark.parametrize('limit, page, rounds, message', [
+    ({'Stop After Rounds': 3}, 'FriendPage', 3, 'Stopped after 3 rounds.'),
+    ({'Stop After Rounds': 3}, 'FriendPage', 2, None),
+    ({'Stop After Rounds': 3}, 'ScorePage', 3, None),
+    ({'Stop After (min)': 0.0001}, 'StartPage', 0, 'Stopped after 0.0001 minutes.'),
+    ({'Stop When Coins Fall Below': 7000000}, 'FriendPage', 0, 'Stopped: only 6,452,915 coins left.'),
+    ({'Stop When Coins Fall Below': 6000000}, 'FriendPage', 0, None),
+])
+def test_the_task_stops_at_the_limits(monkeypatch, limit, page, rounds, message):
+    task = SingleTasks.PlayTask.__new__(SingleTasks.PlayTask)
+    settings_of = {'Restart Stuck Game After (min)': 0, **limit}
+    monkeypatch.setattr(SingleTasks.PlayTask, 'setting', lambda self, _, name: settings_of.get(name))
+
+    class OnePage:
+        def __init__(self, *args, on_page, **kwargs):
+            self.on_page = on_page
+
+        def run(self, command):
+            time.sleep(0.02)
+            self.on_page(page, cv2.imread(str(SCREENS / 'ranking_jp.png')), rounds)
+
+    monkeypatch.setattr('src.tasks.GameTask.Host', OnePage)
+    values = {'jpVersion': True, 'autoPlayGame': True, 'tsumMonitorUrl': ''}
+    if message:
+        with pytest.raises(GameTask.Finished, match=re.escape(message)):
+            task.run_script(None, values)
+    else:
+        task.run_script(None, values)
+    task.run_script(None, {**values, 'autoPlayGame': False})  # hearts only: no limits
+
+
+def test_bluestacks_is_found_by_its_port_and_window(tmp_path, monkeypatch):
+    (tmp_path / 'bluestacks.conf').write_text('\n'.join(
+        f'bst.instance.{name}.status.adb_port="5555"\nbst.instance.{name}.display_name="{title}"'
+        for name, title in (('Pie64', 'BlueStacks App Player'), ('Tiramisu64', 'Android 13'))), 'utf-8')
+    listener = SimpleNamespace(status='LISTEN', laddr=SimpleNamespace(port=5555), pid=7)
+    monkeypatch.setattr(bluestacks, '_folder', lambda name: tmp_path)
+    monkeypatch.setattr(bluestacks, '_titles', lambda pid: ['Android 13'])
+    monkeypatch.setattr(bluestacks.psutil, 'net_connections', lambda kind: [listener])
+    monkeypatch.setattr(bluestacks.psutil, 'Process', lambda pid: SimpleNamespace(name=lambda: 'HD-Player.exe'))
+    for serial in ('127.0.0.1:5555', 'emulator-5554'):
+        found = bluestacks.BlueStacks.find(serial)
+        assert (found.instance, found.pid) == ('Tiramisu64', 7)
+    assert bluestacks.BlueStacks.find('127.0.0.1:5565') is None
+    assert bluestacks.BlueStacks.find('R58M12ABCDE') is None  # a phone
+    monkeypatch.setattr(bluestacks.psutil, 'Process', lambda pid: SimpleNamespace(name=lambda: 'LdVBoxHeadless.exe'))
+    assert bluestacks.BlueStacks.find('127.0.0.1:5555') is None
+
+
+def test_bluestacks_is_restarted_only_when_it_uses_too_much(monkeypatch):
+    done = []
+    emulator = SimpleNamespace(memory=lambda: used, restart=lambda device, sleep: done.append('restart'))
+    monkeypatch.setattr(GameTask.BlueStacks, 'find', lambda serial: emulator)
+    monkeypatch.setattr(SingleTasks.PlayTask, 'setting', lambda self, _, name: 10)
+    monkeypatch.setattr(SingleTasks.PlayTask, 'log_info', lambda self, message: None)
+    monkeypatch.setattr(SingleTasks.PlayTask, 'open_game', lambda self, device, package: done.append('open'))
+    device = SimpleNamespace(adb=SimpleNamespace(serial='x'), close=lambda: done.append('close'),
+                             touch=SimpleNamespace(connect=lambda: done.append('touch')))
+    task = SingleTasks.PlayTask.__new__(SingleTasks.PlayTask)
+    for used in (None, 9.9):
+        task.restart_emulator(device, 'game')
+    assert done == []
+    used = 10.1
+    task.restart_emulator(device, 'game')
+    assert done == ['close', 'restart', 'open', 'touch']
+
+
+def test_bluestacks_is_restarted_if_the_game_stays_stuck(monkeypatch):
+    done = []
+    monkeypatch.setattr(GameTask.BlueStacks, 'find', lambda serial: found)
+    monkeypatch.setattr(SingleTasks.PlayTask, 'restart_game', lambda self, device, package: done.append('game'))
+    monkeypatch.setattr(SingleTasks.PlayTask, 'start_again', lambda self, emulator, device, package: done.append('all'))
+    task, device = SingleTasks.PlayTask.__new__(SingleTasks.PlayTask), SimpleNamespace(adb=SimpleNamespace(serial='x'))
+    for found, times in ((True, 1), (True, 2), (None, 2)):  # None: another emulator
+        task.restart_stuck(device, 'game', times)
+    assert done == ['game', 'all', 'game']
+
+
+def test_the_skill_level_is_looked_up_once(tmp_path, monkeypatch):
+    host = make_host(tmp_path)
+    monkeypatch.setattr(coins, 'skill_level', lambda frame: 4)
+    assert not host.read_level('gaston')  # plays the same at every level
+    host._screen.page('FriendPage')
+    assert host.read_level('lightyear') and host.tsums.level('lightyear') == 6  # open the page first
+    host._screen.page('TsumsPage')
+    host.read_level('lightyear')
+    assert host.tsums.level('lightyear') == 4
+    assert not host.read_level('lightyear')
+
+
+def test_costumes_of_one_character_are_told_apart():
+    pairs = cv2.imread(str(SCREENS / 'alike.png'))  # three pairs that look most alike of 272 Tsums
+    for top in range(0, len(pairs), 115):
+        one, other = pairs[top:top + 115, :150], pairs[top:top + 115, 150:]
+        head = one[12:98, 15:135]
+        assert cv2.matchTemplate(other, head, cv2.TM_CCOEFF_NORMED).max() > 0.88
+        assert tsums.same(one, head) > 0.99 and not tsums.same(other, head)
+        assert tsums.same(cv2.resize(cv2.resize(one, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA), (150, 115)), head)
+
+
+@pytest.mark.parametrize('screen, place', [
+    ('got_ticket_jp.png', (540, 1402)), ('ten_results_jp.png', (540, 1652)), ('store_premium_jp.png', (177, 1652)),
+    ('confirm_ten_jp.png', (315, 1098)), ('out_of_coins_jp.png', (316, 1074)), ('home_rey_jp.png', None),
+    ('gaston_full_jp.png', None)])
+def test_way_out_of_any_page_never_buys(screen, place):
+    ways = buttons.ways_out(cv2.imread(str(SCREENS / screen)))
+    assert ways == ([place] if place else [])
+
+
+def test_unknown_page_that_stays_gets_something_else_each_time():
+    out, page = buttons.Exit(), cv2.imread(str(SCREENS / 'got_ticket_jp.png'))
+    tries = [out.next(page) for _ in range(5)]
+    assert tries[0] == tries[4] == (540, 1402) and tries[3] is None and len(set(tries)) == 4
+    out.next(np.zeros_like(page))
+    assert out.next(page) == tries[0]
+
+
+def test_script_closes_an_event_page_it_has_never_seen(tmp_path):
+    class Stop(Exception):
+        pass
+
+    device = FakeDevice('got_ticket_jp.png')
+    button = device.image[1300:1505, 330:750].copy()
+    device.image[:] = (60, 20, 90)
+    device.image[1150:1355, 600:1020] = button  # とじる where no other page has it
+    x, y = 810, 1252
+
+    def check():
+        if len(device.events) > 10:
+            raise Stop()
+
+    host = make_host(tmp_path, device, check=check)
+    with pytest.raises(Stop):
+        host.run('ts = new Tsum(true, false, Logs); ts.goFriendPage()')
+    assert device.events[0][0] == 'down' and abs(device.events[0][1] - x) < 5 and abs(device.events[0][2] - y) < 5
+    assert ('key', 'KEYCODE_BACK') in device.events  # it never goes away here, so other ways were tried too
+    assert len(list((tmp_path / 'storage' / 'unknown').iterdir())) == 1
+
+
+def test_rewards_of_all_missions_are_collected(tmp_path):
+    screens = {name: cv2.imread(str(SCREENS / f'{name}.png'))
+               for name in ('home_rey_jp', 'home_tab_jp', 'missions_jp', 'missions_today_jp', 'got_ticket_jp', 'confirm_ten_jp')}
+
+    class Game(FakeDevice):
+        """Home, its tab, the missions behind three buttons, and what is shown after collecting."""
+        def __init__(self):
+            super().__init__('home_rey_jp.png')
+            self.page, self.waiting, self.opened, self.collected = 'home_rey_jp', {340: 1, 540: 1, 740: 0}, [], []
+
+        def screenshot(self):
+            image = screens[self.page].copy()
+            if self.page == 'home_tab_jp':
+                for x, left in self.waiting.items():
+                    if left < 0:  # collected: no mark
+                        image[1360:1405, x + 60:x + 110] = (140, 100, 60)
+            return image
+
+        def touch_down(self, x, y):
+            super().touch_down(x, y)
+            if self.page == 'home_rey_jp' and x < 80 and 930 < y < 1050:
+                self.page = 'home_tab_jp'
+            elif self.page == 'home_tab_jp' and x < 80 and 1070 < y < 1190:
+                self.page = 'home_rey_jp'
+            elif self.page == 'home_tab_jp' and 1370 < y < 1490:
+                self.kind = min(self.waiting, key=lambda place: abs(place - x))
+                self.opened.append(self.kind)
+                self.page = 'missions_today_jp' if self.kind == 540 else 'missions_jp'
+            elif self.page.startswith('missions'):
+                if 1374 < y < 1467 and x > 562 and self.waiting[self.kind] > 0:
+                    self.page = 'confirm_ten_jp'  # "Send all presents to the mailbox?" has the same buttons
+                elif 1556 < y < 1749 and (x < 314 if self.kind == 540 else 341 < x < 739):
+                    self.page = 'home_tab_jp'
+            elif self.page == 'confirm_ten_jp' and 1052 < y < 1144:
+                if 622 < x < 907:
+                    self.waiting[self.kind] = -1
+                    self.collected.append(self.kind)
+                    self.page = 'got_ticket_jp'
+                elif 173 < x < 458:
+                    self.page = 'missions_jp'
+            elif self.page == 'got_ticket_jp' and 1306 < y < 1499 and 341 < x < 739:
+                self.page = 'missions_today_jp' if self.kind == 540 else 'missions_jp'
+
+    game = Game()
+    make_host(tmp_path, game).run('ts = new Tsum(true, false, Logs); ts.isStartupPhase = false; ts.taskCollectRewards()')
+    assert game.opened == [340, 540, 740] and game.collected == [340, 540]
+    assert game.page == 'home_rey_jp'
+
+
+def test_skill_level_is_read_from_the_tsum_page():
+    assert coins.skill_level(cv2.imread(str(SCREENS / 'tsum_page_jp.png'))) == 6
+    assert coins.skill_level(cv2.imread(str(SCREENS / 'home_rey_jp.png'))) is None
+
+
+@pytest.mark.parametrize('screen, over', [
+    ('gaston_full_jp.png', False), ('Tsum_Gadget_jp.png', False), ('round_result_locked_jp.png', True)])
+def test_pause_button_tells_when_a_round_is_over(tmp_path, screen, over):
+    host = make_host(tmp_path, FakeDevice(screen))
+    assert host.run('ts = new Tsum(true, false, Logs); playBetter(true); ts.confirmGameOver()') is over
+
+
+def test_snow_queen_is_recognized_on_a_real_home_page(tmp_path):
+    assert tsums.Tsums(tmp_path).recognize(cv2.imread(str(SCREENS / 'ranking_jp.png'))) == 'snowqueen'
+
+
+def test_a_running_round_is_played_first(tmp_path):
+    """Rewards, hearts and unlocking levels start on the home page: going there would end the round."""
+    run = '''
+        playBetter(true);
+        var done = [], page = 'PAGE';
+        ts = new Tsum(true, false, Logs);
+        ts.isRunning = true;
+        ts.requestTsumMonitor = function () {};
+        Tsum.prototype.findPage = function () { return page; };
+        Tsum.prototype.tap = function () { if (page === 'ClosePage') page = 'GamePlaying'; };
+        Tsum.prototype.goGamePlayingPage = function () { page = 'GamePlaying'; };
+        Tsum.prototype.playRound = function () { done.push('round with ' + this.skillType); page = 'ScorePage'; };
+        Tsum.prototype.taskCollectRewards = function () { done.push('rewards'); };
+        Tsum.prototype.taskAutoBuyBoxes = function () { done.push('boxes'); };
+        Tsum.prototype.taskAutoUnlockLevel = function () { done.push('unlock'); };
+        var tries = 0;
+        TaskController.prototype.start = function () {
+            for (var pass = 0; pass < 2; pass++) {
+                for (var name in this.tasks) {
+                    var task = this.tasks[name];
+                    if (name !== 'taskPlayGameQuick') { delete this.tasks[name]; task.run.call(this); }
+                }
+            }
+        };
+        start(SETTINGS);
+        JSON.stringify(done);
+    '''
+    screen = np.zeros((1920, 1080, 3), np.uint8)
+    head = cv2.resize(cv2.imread(str(tsums.FOLDER / 'luke.png')), None, fx=.82, fy=.82, interpolation=cv2.INTER_AREA)
+    screen[1600:1600 + head.shape[0], 115:115 + head.shape[1]] = head
+    values = {s.key: s.default for s in settings.load()[1]}
+    values.update(betterPlay=True, collectRewards=True, autoPlayGame=True, unlockLevelHoursWait=2,
+                  receiveHeartsOneByOne=False, receiveAllHearts=False, sendHeartsAuto=False)
+    for page, play, first in (('GamePlaying', True, True), ('GamePause', True, True), ('ClosePage', True, True), ('FriendPage', True, False),
+                              ('GamePlaying', False, False)):
+        host = make_host(tmp_path, SimpleNamespace(screenshot=lambda: screen, touch=None))
+        done = json.loads(host.run(run.replace('PAGE', page).replace(
+            'SETTINGS', json.dumps({**values, 'autoPlayGame': play}))))
+        assert (done[0] == 'round with block_lukej_s') == first, (page, play, done)
+        assert sum('round' in d for d in done) == first and {'rewards', 'boxes'} <= set(done)
+    assert not (tmp_path / 'storage' / 'rounds.jsonl').exists()  # half a round says nothing about the coins
+
+
+@pytest.mark.parametrize('name', ['gaston', 'lightyear', 'malleus', 'snowqueen'])
+def test_the_own_tsum_is_recognized_on_the_skill_button(tmp_path, name):
+    known = tsums.Tsums(tmp_path)
+    screen = np.full((1920, 1080, 3), (200, 160, 20), np.uint8)
+    assert known.in_round(screen) is None
+    head = cv2.resize(known.pictures[name], None, fx=.82, fy=.82, interpolation=cv2.INTER_AREA)
+    screen[1600:1600 + head.shape[0], 115:115 + head.shape[1]] = head
+    assert known.in_round(screen) == name

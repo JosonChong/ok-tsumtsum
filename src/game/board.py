@@ -10,6 +10,7 @@ import numpy as np
 SIZE = 400  # the board is square; positions are in these pixels
 RADIUS = 26  # of a normal Tsum
 LONG = 7  # a chain of this many leaves a bubble
+GLOWING = 99  # the kind of all Tsums that a skill has made linkable with each other
 MEMORY = 400  # recent Tsums to learn from, about 9 looks at the board
 
 _y, _x = np.mgrid[-RADIUS:RADIUS + 1, -RADIUS:RADIUS + 1]
@@ -35,6 +36,24 @@ def is_red(image):
     """Gaston's skill colors the background."""
     blue, _, red = np.percentile(image.reshape(-1, 3), 20, axis=0)
     return red - blue > -5  # not higher: a board full of his black hair hides much of the red
+
+
+def glowing(image, points, color='green'):
+    """Which Tsums have a bright outline, green or gold. Those next to one have it on that side only."""
+    pixels = cv2.GaussianBlur(image, (0, 0), 0.8).astype(int)
+    blue, green, red = np.moveaxis(pixels, 2, 0)
+    if color == 'gold':
+        glow = (red > 225) & (green > 150) & (red - blue > 70) & (green - blue > 35)
+    else:
+        glow = (green > 120) & (green - blue > 45) & (green - red > 18)
+    angles = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    radii = np.arange(17, 36)[:, None]
+    x = np.round(points[:, 0, None, None] + radii * np.cos(angles)).astype(int).clip(0, SIZE - 1)
+    y = np.round(points[:, 1, None, None] + radii * np.sin(angles)).astype(int).clip(0, SIZE - 1)
+    around = glow[y, x].any(1).mean(1)
+    flash = cv2.blur((np.minimum(green, red) > 235).astype(np.float32), (25, 25))  # of a chain being cleared
+    x, y = np.clip(points.astype(int), 0, SIZE - 1).T
+    return (around > 0.68) & (flash[y, x] < 0.6)
 
 
 def describe(image, points):
@@ -71,9 +90,10 @@ class Board:
         self.memory, self.centers = np.zeros((0, 44), np.float32), None
         self.dark = self.red = False
 
-    def read(self, image, held=False):
+    def read(self, image, held=False, glow=''):
         """Returns the positions and characters (0, 1, ...) of the Tsums that are recognized for sure.
-        held: a chain is being held, which makes the other Tsums paler."""
+        held: a chain is being held, which makes the other Tsums paler.
+        glow: 'green' or 'gold', those that glow like that can all be linked together, they are returned as one kind."""
         self.dark = self.red = False
         image = cv2.resize(image, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
         points = find_circles(image)
@@ -83,6 +103,11 @@ class Board:
         if self.dark:
             return np.zeros((0, 2)), np.zeros(0, int)
         self.memory, self.centers = self._light.get((self.red, held), (np.zeros((0, 44), np.float32), None))
+        joined = np.zeros((0, 2))
+        if glow:
+            on = glowing(image, points, glow)
+            if on.sum() >= 3:
+                joined, points = points[on], points[~on]
         rows = describe(image, points)
         self.memory = np.concatenate([self.memory, rows])[-MEMORY:]
         self._learn()
@@ -90,7 +115,7 @@ class Board:
         distances = np.linalg.norm(rows[:, None] - self.centers[None], axis=2)
         kinds = distances.argmin(1)
         sure = (kinds < self.kinds) & (distances.min(1) < (self.FAR_RED if self.red else self.FAR))
-        return points[sure], kinds[sure]
+        return np.concatenate([joined, points[sure]]), np.concatenate([np.full(len(joined), GLOWING), kinds[sure]])
 
     def which(self, icon):
         """The character on a picture of just its head, in normal light. -1: not sure."""

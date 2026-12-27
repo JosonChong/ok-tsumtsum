@@ -2,7 +2,7 @@ import os
 
 from ok import BaseTask, Icon
 
-from src.robotmon.host import Host
+from src.game.host import Host
 from src.tasks.GameTask import STORAGE
 
 
