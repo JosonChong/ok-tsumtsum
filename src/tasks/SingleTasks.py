@@ -1,0 +1,71 @@
+"""The parts of the Tsum Tsum task, to run on their own."""
+import re
+
+from ok import Icon
+
+from src.tasks.GameTask import BETTER, MAX_RESTARTS, OVERRIDE, STUCK_MINUTES, UNLOCK, GameTask
+
+HEARTS = ('receiveHeartsOneByOne', 'receiveAllHearts', 'sendHeartsAuto')
+PULLS = 'Number Of Tsums To Pull'
+TEN = 'Buy 10 At Once'
+
+
+class PlayTask(GameTask):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = 'Play Game'
+        self.description = 'Only plays, no hearts.'
+        self.icon = Icon.GAME
+        self.add_settings('play')
+        self.add_setting(BETTER, True, 'Recognizes the Tsums better and makes chains as long as possible. '
+                         'Also recognizes your own Tsum: one with a script of its own (see the page Tsums) ignores '
+                         'Skill Type. Off = the original way, with Maximum Chain Number.')
+        self.add_setting(OVERRIDE, False, 'Uses the Skill Type above even for a Tsum that has a '
+                         'script or a Skill Type of its own on the page Tsums.')
+        self.add_setting(UNLOCK, False, 'With Better Playing: when the results of a round show a locked level. '
+                         'Costs coins. Then Unlock Level every hours can be 0.')
+        self.add_setting(STUCK_MINUTES, 20, 'No progress for this long. The game closing, freezing or '
+                         'not responding is noticed sooner. 0 = off, also for those. Works while playing.')
+        self.add_setting(MAX_RESTARTS, 3, 'Then the task stops and alerts you.')
+
+    def run(self):
+        self.run_game({**self.script_settings(), **dict.fromkeys(HEARTS, False), 'autoPlayGame': True})
+
+
+class HeartsTask(GameTask):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = 'Hearts'
+        self.description = 'Only receives and sends hearts, until you stop it.'
+        self.icon = Icon.PEOPLE
+        self.add_settings('hearts')
+
+    def run(self):
+        values = self.script_settings()
+        if not any(values[key] for key in HEARTS):
+            raise Exception('Receiving and sending hearts are all turned off in the settings of this task.')
+        self.run_game({**values, 'autoPlayGame': False})
+
+
+class PullTask(GameTask):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = 'Pull Tsums'
+        self.description = ('Spends coins: keeps buying the box selected in the store until it is sold out, coins '
+                            'run out or you stop it.')
+        self.icon = Icon.SYNC
+        self.add_setting(PULLS, 0, 'Stops after this many. 0 = no limit.')
+        self.add_setting(TEN, True, 'Where the store offers it (300,000 coins). Off = one at a time.')
+
+    def run(self):
+        # Not playing, so the check for a stuck game must be off; pullTsums() notices that itself.
+        result = self.run_game({**self.script_settings(), 'autoPlayGame': False,
+                                'pullLimit': max(int(self.config.get(PULLS)), 0),
+                                'pullTen': bool(self.config.get(TEN))}, 'pullTsums')
+        self.alert(self.translated(result))
+
+    def translated(self, result):
+        found = re.fullmatch(r'Pulling finished: (.*) Pulled (\d+)\.', result)
+        if not found:
+            return result
+        return self.tr('Pulling finished: {reason} Pulled {count}.').format(reason=self.tr(found[1]), count=found[2])

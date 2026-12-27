@@ -1,0 +1,13 @@
+[project]
+name = "ok-tsumtsum"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "ok-script[adb,default,qt]==3.0.34",
+    "ok-opencv-minimal",
+    "quickjs==1.19.4",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
