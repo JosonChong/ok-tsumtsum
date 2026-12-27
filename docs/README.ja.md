@@ -31,20 +31,20 @@ PCのAndroidエミュレーターでツムツムを自動プレイ。ほかの�
 
 ## いちばん稼げるツムは？
 
-5>4と+Coinあり、スキルレベル6での実測です：
+現在のスクリプトで、5>4と+Coinあり、スキルレベル6での実測です：
 
-| | ツム | 1分あたりのコイン | プレイ数 |
-|---|---|---:|---:|
-| <img src="../src/game/tsums/lightyear.png" height="36" alt=""> | キャプテンライトイヤー | **3,460** | 14 |
-| <img src="../src/game/tsums/luke.png" height="36" alt=""> | ジェダイルーク | **2,660** | 2 |
-| <img src="../src/game/tsums/hatmickey.png" height="36" alt=""> | おしゃれハットミッキー | **2,510** | 5 |
-| <img src="../src/game/tsums/stitch.png" height="36" alt=""> | 運転士スティッチ | **2,050** | 5 |
-| <img src="../src/game/tsums/rey.png" height="36" alt=""> | レイ&BB-8 | **1,830** | 3 |
-| <img src="../src/game/tsums/malleus.png" height="36" alt=""> | マスカレードドレス マレウス | **1,740** | 2 |
-| <img src="../src/game/tsums/snowqueen.png" height="36" alt=""> | スノークイーン エルサ | **1,580** | 3 |
-| <img src="images/doom.png" height="36" alt=""> | ドクター・ドゥーム | **1,560** | 4 |
-| <img src="../src/game/tsums/elsaolaf.png" height="36" alt=""> | エルサ&オラフ（スキルレベル5） | **1,470** | 3 |
-| <img src="../src/game/tsums/rose.png" height="36" alt=""> | ローズ | **1,290** | 2 |
+| | ツム | 1分あたりのコイン |
+|---|---|---:|
+| <img src="../src/game/tsums/lightyear.png" height="36" alt=""> | キャプテンライトイヤー | **3,360** |
+| <img src="../src/game/tsums/luke.png" height="36" alt=""> | ジェダイルーク | **2,670** |
+| <img src="../src/game/tsums/hatmickey.png" height="36" alt=""> | おしゃれハットミッキー | **2,510** |
+| <img src="../src/game/tsums/stitch.png" height="36" alt=""> | 運転士スティッチ | **2,050** |
+| <img src="../src/game/tsums/rey.png" height="36" alt=""> | レイ&BB-8 | **1,830** |
+| <img src="../src/game/tsums/malleus.png" height="36" alt=""> | マスカレードドレス マレウス | **1,740** |
+| <img src="../src/game/tsums/snowqueen.png" height="36" alt=""> | スノークイーン エルサ | **1,580** |
+| <img src="images/doom.png" height="36" alt=""> | ドクター・ドゥーム | **1,560** |
+| <img src="../src/game/tsums/elsaolaf.png" height="36" alt=""> | エルサ&オラフ（スキルレベル5） | **1,470** |
+| <img src="../src/game/tsums/rose.png" height="36" alt=""> | ローズ | **1,290** |
 
 +Coin の平均ボーナスを含み、アイテム代（1プレイ約 2,300）を引き、メニューの時間も含めた値です。ジェダイ ルークには[詳細](details.md)にある傾き機能が必要です。
 

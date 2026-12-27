@@ -31,20 +31,20 @@
 
 ## 哪个角色最赚？
 
-使用 5>4 和 +Coin、技能等级 6 的实测结果：
+使用当前脚本、5>4 和 +Coin、技能等级 6 的实测结果：
 
-| | 角色 | 每分钟金币 | 局数 |
-|---|---|---:|---:|
-| <img src="../src/game/tsums/lightyear.png" height="36" alt=""> | 巴斯光年队长 | **3,460** | 14 |
-| <img src="../src/game/tsums/luke.png" height="36" alt=""> | 绝地武士卢克 | **2,660** | 2 |
-| <img src="../src/game/tsums/hatmickey.png" height="36" alt=""> | 时尚帽子米奇 | **2,510** | 5 |
-| <img src="../src/game/tsums/stitch.png" height="36" alt=""> | 司机史迪奇 | **2,050** | 5 |
-| <img src="../src/game/tsums/rey.png" height="36" alt=""> | 蕾伊与 BB-8 | **1,830** | 3 |
-| <img src="../src/game/tsums/malleus.png" height="36" alt=""> | 化装舞会马雷乌斯 | **1,740** | 2 |
-| <img src="../src/game/tsums/snowqueen.png" height="36" alt=""> | 冰雪女王艾莎 | **1,580** | 3 |
-| <img src="images/doom.png" height="36" alt=""> | 毁灭博士 | **1,560** | 4 |
-| <img src="../src/game/tsums/elsaolaf.png" height="36" alt=""> | 艾莎与雪宝（技能等级 5） | **1,470** | 3 |
-| <img src="../src/game/tsums/rose.png" height="36" alt=""> | 萝丝 | **1,290** | 2 |
+| | 角色 | 每分钟金币 |
+|---|---|---:|
+| <img src="../src/game/tsums/lightyear.png" height="36" alt=""> | 巴斯光年队长 | **3,360** |
+| <img src="../src/game/tsums/luke.png" height="36" alt=""> | 绝地武士卢克 | **2,670** |
+| <img src="../src/game/tsums/hatmickey.png" height="36" alt=""> | 时尚帽子米奇 | **2,510** |
+| <img src="../src/game/tsums/stitch.png" height="36" alt=""> | 司机史迪奇 | **2,050** |
+| <img src="../src/game/tsums/rey.png" height="36" alt=""> | 蕾伊与 BB-8 | **1,830** |
+| <img src="../src/game/tsums/malleus.png" height="36" alt=""> | 化装舞会马雷乌斯 | **1,740** |
+| <img src="../src/game/tsums/snowqueen.png" height="36" alt=""> | 冰雪女王艾莎 | **1,580** |
+| <img src="images/doom.png" height="36" alt=""> | 毁灭博士 | **1,560** |
+| <img src="../src/game/tsums/elsaolaf.png" height="36" alt=""> | 艾莎与雪宝（技能等级 5） | **1,470** |
+| <img src="../src/game/tsums/rose.png" height="36" alt=""> | 萝丝 | **1,290** |
 
 已计入 +Coin 的平均加成，已扣除道具费用（每局约 2,300），并包含菜单时间。绝地武士路克需要[详细说明](details.md)中的倾斜功能。
 

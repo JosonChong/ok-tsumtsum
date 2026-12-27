@@ -32,20 +32,20 @@ It is made for the Japanese version of the game.
 
 ## Which Tsum earns the most?
 
-Measured with 5>4 and +Coin at skill level 6:
+Measured with the current scripts, using 5>4 and +Coin at skill level 6:
 
-| | Tsum | Coins per minute | Rounds |
-|---|---|---:|---:|
-| <img src="src/game/tsums/lightyear.png" height="36" alt=""> | Captain Lightyear | **3,460** | 14 |
-| <img src="src/game/tsums/luke.png" height="36" alt=""> | Jedi Luke | **2,660** | 2 |
-| <img src="src/game/tsums/hatmickey.png" height="36" alt=""> | Fashion Hat Mickey | **2,510** | 5 |
-| <img src="src/game/tsums/stitch.png" height="36" alt=""> | Driver Stitch | **2,050** | 5 |
-| <img src="src/game/tsums/rey.png" height="36" alt=""> | Rey & BB-8 | **1,830** | 3 |
-| <img src="src/game/tsums/malleus.png" height="36" alt=""> | Masquerade Dress Malleus | **1,740** | 2 |
-| <img src="src/game/tsums/snowqueen.png" height="36" alt=""> | Snow Queen Elsa | **1,580** | 3 |
-| <img src="docs/images/doom.png" height="36" alt=""> | Doctor Doom | **1,560** | 4 |
-| <img src="src/game/tsums/elsaolaf.png" height="36" alt=""> | Elsa & Olaf (skill level 5) | **1,470** | 3 |
-| <img src="src/game/tsums/rose.png" height="36" alt=""> | Rose | **1,290** | 2 |
+| | Tsum | Coins per minute |
+|---|---|---:|
+| <img src="src/game/tsums/lightyear.png" height="36" alt=""> | Captain Lightyear | **3,360** |
+| <img src="src/game/tsums/luke.png" height="36" alt=""> | Jedi Luke | **2,670** |
+| <img src="src/game/tsums/hatmickey.png" height="36" alt=""> | Fashion Hat Mickey | **2,510** |
+| <img src="src/game/tsums/stitch.png" height="36" alt=""> | Driver Stitch | **2,050** |
+| <img src="src/game/tsums/rey.png" height="36" alt=""> | Rey & BB-8 | **1,830** |
+| <img src="src/game/tsums/malleus.png" height="36" alt=""> | Masquerade Dress Malleus | **1,740** |
+| <img src="src/game/tsums/snowqueen.png" height="36" alt=""> | Snow Queen Elsa | **1,580** |
+| <img src="docs/images/doom.png" height="36" alt=""> | Doctor Doom | **1,560** |
+| <img src="src/game/tsums/elsaolaf.png" height="36" alt=""> | Elsa & Olaf (skill level 5) | **1,470** |
+| <img src="src/game/tsums/rose.png" height="36" alt=""> | Rose | **1,290** |
 
 The average +Coin bonus is counted in, the price of the items (about 2,300 per round) is taken off, and the menus are included. Jedi Luke needs the tilt described in the [details](docs/details.md).
 
