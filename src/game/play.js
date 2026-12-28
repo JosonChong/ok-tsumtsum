@@ -11,6 +11,7 @@ var playBetter;
   var LONG = 7;  // like board.py
   var fresh = false, resumed = false;  // nothing done yet; playing a round that was already running
   var ENDS = 4;  // seconds left when the last bubbles are popped
+  var RESULTS = 30000;  // ms after a round in which unknown screens are its bonus and results, 9 to 24 s
   var SETTLE = 200;  // ms after linking, for Tsums to start falling
   var MASHED = 4000;  // ms after a tap on the skill button; the animation is bright first, then dark
   var LOOK = 130;  // ms between two looks that are compared: pictures come faster than Tsums move
@@ -140,6 +141,8 @@ var playBetter;
     if (!on || this.isStartupPhase) return upstreamGo.call(this);
     var lost = 0, started = 0;  // looks at unknown screens in a row; when the round was started
     var last = '', times = 0;  // the same page again and again: its button doesn't work
+    var counting = this.roundOver ? this.roundOver + RESULTS : 0;  // until then unknown screens are the results
+    this.roundOver = 0;
     while (this.isRunning) {
       if (lost % 8 === 0 && !this.isAppOn()) this.startApp();
       var found = this.findPageObject(1, 0), page = found ? found.name : 'unknown';
@@ -148,12 +151,16 @@ var playBetter;
         lost++;
         if (Date.now() - started < 8000) {  // loading
           this.sleep(200);
+        } else if (Date.now() < counting) {
+          // No back key here: the game asks whether to quit, and the results wait behind that question.
+          var button = lost % 4 === 0 && __exitButton();
+          if (button) this.tap(JSON.parse(button));
+          else this.skipResults();
+          this.sleep(250);
         } else if (lost > 12 || lost % 4 === 0) {
           this.exitUnknownPage();
-        } else {  // the results: a tap shows them at once, the next one closes them
-          this.tap(Button.gameQuestionCancel);
-          this.tap(Button.gameQuestionCancel2);
-          this.tap(Button.outClose);
+        } else {
+          this.skipResults();
           this.sleep(400);
         }
         continue;
@@ -169,6 +176,10 @@ var playBetter;
         this.lastVisitedPages.gameFriend = true;
         this.tap(found.next);
         this.leave(page, 3000);
+      } else if (page === 'ProfilePage' && Date.now() < counting) {
+        // The home tab, which comes after the results. It has the same play button as the ranking.
+        this.tap(Page.FriendPage.next);
+        this.leave(page, 1200);  // the button can be there before it works: then again
       } else if (page === 'StartPage') {
         this.sleep(300);
         this.checkGameItem();
@@ -186,6 +197,13 @@ var playBetter;
         this.sleep(700);
       }
     }
+  };
+
+  // The results of a round: a tap shows them at once, the next one closes them.
+  Tsum.prototype.skipResults = function () {
+    this.tap(Button.gameQuestionCancel);
+    this.tap(Button.gameQuestionCancel2);
+    this.tap(Button.outClose);
   };
 
   // Waits until this page is gone, not longer than ms.
@@ -267,6 +285,7 @@ var playBetter;
       if (!playing) {
         if (this.isOver()) {
           log(this.logs.gameOver);
+          this.roundOver = Date.now();
           return;
         }
         continue;

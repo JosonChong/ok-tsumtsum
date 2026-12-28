@@ -1602,3 +1602,52 @@ def test_the_own_tsum_is_recognized_on_the_skill_button(tmp_path, name):
     head = cv2.resize(known.pictures[name], None, fx=.82, fy=.82, interpolation=cv2.INTER_AREA)
     screen[1600:1600 + head.shape[0], 115:115 + head.shape[1]] = head
     assert known.in_round(screen) == name
+
+
+@pytest.mark.parametrize('button', [False, True])
+def test_the_results_of_a_round_are_never_answered_with_the_back_key(tmp_path, button):
+    # The back key makes the game ask whether to quit, and the results wait behind that question.
+    log = make_host(tmp_path, FakeDevice()).run(f'''
+        var did = [], looks = 0, now = Date.now();
+        Date.now = function () {{ return now; }};
+        ts = new Tsum(true, false, Logs);
+        ts.isRunning = true;
+        ts.isStartupPhase = false;
+        playBetter(true);
+        keycode = function (key) {{ did.push(key); }};
+        __exitButton = function () {{ return {json.dumps(json.dumps(dict(x=7, y=7)) if button else '')}; }};
+        __wayOut = function () {{ return ''; }};
+        ts.tap = function (place) {{ if (place.x === 7) did.push('button'); }};
+        ts.sleep = function (ms) {{ now += ms; }};
+        ts.isAppOn = function () {{ return true; }};
+        ts.findPage = function () {{ return 'GamePlaying'; }};
+        ts.findPageObject = function () {{ return ++looks > 200 ? {{name: 'GamePlaying'}} : null; }};
+        ts.roundOver = now;
+        looks = 100;  // 100 unknown screens, 25 seconds
+        ts.goGamePlayingPage();
+        var during = did.slice();
+        looks = 180; did = [];
+        ts.goGamePlayingPage();  // not after a round: the old way
+        JSON.stringify([during, did]);''')
+    during, after = json.loads(log)
+    assert 'KEYCODE_BACK' not in during and ('button' in during) is button
+    assert 'KEYCODE_BACK' in after
+
+
+def test_the_next_round_starts_from_the_home_tab_after_the_results(tmp_path):
+    taps = make_host(tmp_path, FakeDevice()).run('''
+        var taps = [], pages = ['ScorePage', 'ProfilePage', 'GamePlaying'], at = 0;
+        ts = new Tsum(true, false, Logs);
+        ts.isRunning = true;
+        ts.isStartupPhase = false;
+        playBetter(true);
+        ts.isAppOn = function () { return true; };
+        ts.sleep = function () {};
+        ts.tap = function (place) { taps.push([pages[at], place.x, place.y]); at++; };
+        ts.findPage = function () { return pages[at]; };
+        ts.findPageObject = function () { return {name: pages[at], back: {x: 1, y: 1}, next: {x: 2, y: 2}}; };
+        ts.roundOver = Date.now();
+        ts.goGamePlayingPage();
+        JSON.stringify([taps, Page.FriendPage.next]);''')
+    (score, home), play = json.loads(taps)
+    assert score == ['ScorePage', 1, 1] and home == ['ProfilePage', play['x'], play['y']]

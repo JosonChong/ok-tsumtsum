@@ -137,6 +137,7 @@ class Host:
             '__httpClient': self.http,
             '__page': self.page,
             '__wayOut': self.way_out,
+            '__exitButton': lambda: self.place(next(iter(buttons.ways_out(self.device.screenshot())), None)),
             '__secondsLeft': self.seconds_left,
             '__pauseButton': lambda: buttons.pause(self.device.screenshot()),
             '__button': lambda says: self.place(buttons.find(self.device.screenshot(), says)),
