@@ -56,6 +56,8 @@ class Game:
             frame[1140:1240, :95] = 0
         return frame
 
+    screencap = screenshot
+
     def touch_down(self, x, y):
         self.taps.append((round(x), round(y)))
         near = lambda place, size=60: abs(x - place[0]) < size and abs(y - place[1]) < size
@@ -584,11 +586,12 @@ def test_a_mission_for_any_tsum_gets_a_strong_one_of_another_card():
 
 @pytest.mark.parametrize('blurred, asked', [(0, 0), (2, 0), (9, 1)])
 def test_a_mission_is_looked_at_again_before_the_ai_is_asked(monkeypatch, blurred, asked):
-    """The box was still moving in the first picture, and a run of the whole evening ended there."""
+    """The usual pictures are smaller than the screen: small digits are blurred, however often they are looked at."""
     frame, sheets, looks = np.zeros((1920, 1080, 3), np.uint8), [], []
     answer = {'number': 6, 'amount': 16500, 'progress': 11192}
     page = bingo.Reader(None, None, None, sleep=lambda seconds: None, log=lambda text: None)
-    page.tap, page.look, page.wait = lambda *a: None, lambda: frame, lambda *a, **k: frame
+    page.tap, page.wait = lambda *a: None, lambda *a, **k: frame
+    page.device = SimpleNamespace(screencap=lambda: frame)  # the full size, nothing else is asked for
     page.questions = lambda pictures, *a, **k: sheets.append(pictures) or [answer]
     monkeypatch.setattr(bingo, 'is_mission', lambda frame: True)
     monkeypatch.setattr(bingo, 'from_table', lambda card, box: looks.append(card) or (answer if len(looks) > blurred else None))

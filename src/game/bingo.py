@@ -467,8 +467,9 @@ class Reader:
         self.running = None  # the number of the card being played, and the picture of it
         self.own = None  # the Tsum that was set last
 
-    def look(self):
-        frame = self.device.screenshot()
+    def look(self, sharp=False):
+        """sharp: in full size. The usual, faster pictures are smaller, small digits are blurred there."""
+        frame = self.device.screencap() if sharp else self.device.screenshot()
         if frame.shape != (1920, 1080, 3):
             frame = cv2.resize(frame, (1080, 1920), interpolation=cv2.INTER_AREA)
         return frame
@@ -641,11 +642,11 @@ class Reader:
             else:
                 raise Lost('A mission does not open.')
             mission = from_table(card, frame[MISSION])
-            for _ in range(4 if str(card) in TABLE else 0):  # it may still have been moving
+            for _ in range(4 if str(card) in TABLE else 0):  # blurred, or it may still have been moving
                 if mission:
                     break
                 self.sleep(0.4)
-                if is_mission(later := self.look()):
+                if is_mission(later := self.look(sharp=True)):
                     frame, mission = later, from_table(card, later[MISSION])
             before = frame[MISSION].astype(np.int16)
             pictures.append(frame[MISSION])
