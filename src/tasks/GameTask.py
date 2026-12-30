@@ -34,6 +34,10 @@ class Finished(Exception):
     """One of the limits the user has set is reached."""
 
 
+class Played(Finished):
+    """The rounds that a task wanted are over."""
+
+
 def package_name(japan):
     return 'com.linecorp.LGTMTM' if japan else 'com.linecorp.LGTMTMG'
 
@@ -103,7 +107,9 @@ class GameTask(BaseTask):
         finally:
             device.close()
 
-    def run_script(self, device, values, function='start'):
+    def run_script(self, device, values, function='start', rounds=0):
+        """rounds: raises Played after so many, before the limits the user has set."""
+        wanted = rounds
         watchdog = health = None
         screen, package = Screen(), package_name(values['jpVersion'])
         minutes = self.setting('PlayTask', STUCK_MINUTES)
@@ -121,6 +127,8 @@ class GameTask(BaseTask):
             # Only where nothing is lost: a round that has begun is played to its end.
             if not values['autoPlayGame'] or page not in ('FriendPage', 'StartPage'):
                 return
+            if 0 < wanted <= rounds:
+                raise Played()
             if 0 < limits[ROUNDS] <= rounds:
                 raise Finished(self.tr('Stopped after {count} rounds.').format(count=rounds))
             if 0 < limits[MINUTES] <= (time.monotonic() - started_at) / 60:

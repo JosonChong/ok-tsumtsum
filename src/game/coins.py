@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 # left, top, width, height on a screen 1080 pixels wide
 CLOCK = 95, 225, 140, 80  # the seconds left, during a round
 DURING = 380, 280, 320, 86  # the counter at the top during a round
+DURING_PLUS, PLUS_COIN = (545, 280, 250, 86), (562, 310, 32, 32)  # the same if the own Tsum is a "+" one
 RESULT = 325, 1045, 515, 85  # on the page with the score
 SKILL = 765, 670, 75, 70  # the 6 of スキル 6/ 6 on the page of the Tsums
 PRICES = [(110 + 220 * column + 45, y, 150, 56) for y in (1005, 1278) for column in range(4)]
@@ -77,6 +78,33 @@ def read(image):
             return None
         number += str(digit)
     return int(number) if number else None
+
+
+def during(frame):
+    """The coins of the round so far. With a "+" Tsum there is a second counter, and the coins are on its right."""
+    b, g, r = (_cut(frame, PLUS_COIN)[..., i].astype(int) for i in range(3))
+    plus = ((r > 1.8 * b) & (g > 1.2 * b) & (r > 30)).mean() > 0.7
+    return read(_cut(frame, DURING_PLUS if plus else DURING))
+
+
+def _hue(part):
+    """The color of what glows in a picture, 0 to 359. None if nothing does."""
+    color = cv2.cvtColor(part, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
+    glows = color[(color[:, 2] >= 235) & (color[:, 1] > 40) & (color[:, 1] < 200), 0]
+    return 2 * int(np.median(glows)) if len(glows) > 5 else None
+
+
+def fever(frame):
+    """How much is left of a fever, 0 to 1, by the bar at the bottom. -1: no fever, the bar is filling.
+
+    The glowing frame of the bar is yellow until the fever. Then its ends change their colors, and both differ. What is
+    behind it says nothing, some skills change that."""
+    left, right = _hue(_cut(frame, (318, 1632, 34, 52))), _hue(_cut(frame, (724, 1632, 36, 52)))
+    if left is None or right is None or 48 <= left <= 74 and right < 200:
+        return -1
+    scale = frame.shape[1] / 1080
+    bar = [frame[round(1656 * scale), round(x * scale)].max() > 170 for x in range(345, 740, 13)]
+    return (bar.index(False) if False in bar else len(bar)) / len(bar)
 
 
 def seconds_left(frame):

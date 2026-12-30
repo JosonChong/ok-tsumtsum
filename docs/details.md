@@ -58,6 +58,7 @@ For this it restarts the game only, not the emulator.
 | **Play Game** | Only plays | Skill, items, bubbles, stuck game, ... |
 | **Hearts** | Only receives and sends hearts | What to receive and send, how often |
 | **Pull Tsums** | Spends coins: keeps buying the box selected in the store | How many, 10 at once |
+| **Bingo Missions** | Reads your bingo cards, chooses fitting Tsums and plays the missions | Which cards, how many rounds, items |
 
 Only one runs at a time. Tsum Tsum uses the settings of Play Game and Hearts, so run it to do both.
 
@@ -68,6 +69,32 @@ of its own, which the original script can't close; the app does.
 **Pull Tsums** buys 10 at a time (300,000 coins) where the store offers that, otherwise 1 at a time, until the
 number you set is reached, the box is sold out, coins run out or you stop it. If the game refuses 10 because the
 box is almost sold out, it goes on with 1 at a time. It never exchanges rubies.
+
+**Bingo Missions** knows the missions of cards 1 to 54 and reads the numbers on the screen itself. The game says
+which of your Tsums fit a mission; the app collects them on the page **Bingo**. Finding the cards takes about a
+minute, then a few minutes per card; both are remembered.
+
+Cards that are newer than the app are read by Claude (Haiku, the cheapest model), through
+[Claude Code](https://claude.com/claude-code) on your computer and your own sign-in there. Only the pictures of those
+cards and missions are sent. Without Claude Code the app plays all the cards it knows. The list of missions was checked with the
+game and started from the [Disney Tsum Tsum Wiki](https://disneytsumtsum.fandom.com/wiki/Bingo).
+
+Then it plays: all missions of a card count in every round, so it takes the Tsum that gets the most done, by the
+missions it fits, its level and how earlier rounds went. From the results it estimates
+how likely a Tsum is to reach a goal. If that is under 3%, it tries another one, the strong ones first. A mission that
+none of them can do is left to you. Chains over 14 and coin, star and score bubbles get rounds
+of their own: what is saved up for them spoils combos, score and skills. It never spends rubies, and it changes your own Tsum. More in [bingo-design.md](bingo-design.md).
+
+It plays as usual, with small changes for some missions:
+
+| Mission | What it does differently |
+|---|---|
+| A long chain | Saves up the most common Tsum and links only the others, without the skill, until the chain is long enough. Before letting go it counts what is really linked and adds what is missing. After two such chains it plays as usual. From 20 on it saves all round, mixes the board with the fan and by tilting, and links in steps of 8 |
+| A kind of bubble | The same all round, but uses the skill and bubbles right after each chain, and links exactly as many as that bubble needs: 9 to 11 for time, 13 or 14 for star, 17 or 18 for coin, 21 or more for score |
+| Combos | Chains of at most 4, but more of them |
+| Fevers | The bar only fills between two fevers. So near the end of one it keeps the skill and the bubbles, and fills the bar with them at once |
+| An exact number of coins, or their last digits | Plays normally until shortly before it. Then it watches the coin counter, links shorter and shorter chains and stops at the right number, without a bubble or a full skill, which the game would still use after the round. Only +Time and 5>4 as items. Played last, alone |
+| The last digit of the score | Nothing: about one round in ten has it |
 
 ## Better Playing
 
@@ -111,9 +138,13 @@ original script, which *Skill Type* chooses.
 | Rey & BB-8 | Rey clears alone until BB-8 is half full, then BB-8 starts and she clears up to three times during his skill |
 | Masquerade Dress Malleus, Rose | Link different Tsums together while their skill lets them, and their own first |
 | Driver Stitch, Night Chernabog, Fashion Hat Mickey, Snow Queen Elsa | Link their own Tsums first |
+| Elsa | Taps the ice right after her skill. For a mission with a long chain she lets two or three skills freeze more first |
+| Eeyore, Prince, Vanessa | For a mission with a long chain they fill the skill and save up their own Tsums, then turn others into ones that can be linked with them |
+| King Candy | Swipes across the middle while his sweets fall: there each clears the most Tsums and often leaves a time bubble |
 | Elsa & Olaf | Starts Olaf, waits for his ice bubbles, then starts Elsa, who clears the middle several times |
+| Cinderella | Links all kinds of Tsums with each other during her skill, then pops the bubbles that clear most |
 
-Captain Lightyear, Driver Stitch and Night Chernabog also tap the skill button after each chain: the skill starts
+Captain Lightyear, Cinderella, Driver Stitch and Night Chernabog also tap the skill button after each chain: the skill starts
 the moment it is full, and what is cleared after that already counts for the next one.
 
 Any other Tsum plays with the shared linking and *Skill Type*. The app remembers that per Tsum, and you can change
@@ -142,6 +173,9 @@ turn the option off.
 | `src/game/host.py`, `prelude.js` | The functions that the script needs, run in QuickJS |
 | `src/game/pages.js` | Extra screens for the script: BlueStacks' root warning (answered with 許可する, allow), store dialogs |
 | `src/game/pull.js` | The Pull Tsums task |
+| `src/game/bingo.py` | Finds bingo cards and chooses the Tsum |
+| `src/game/bingo_cards.json` | The missions of all cards: goal, amount, in one round or in total, and which Tsum |
+| `src/game/bingo_numbers.py`, `ai.py` | Read numbers on the bingo pages, and ask Claude about cards that aren't in the list |
 | `src/game/play.js`, `board.py` | Better Playing: the round, and reading the board and planning chains |
 | `src/game/tsums/` | The scripts for single Tsums, their pictures, and recognizing them |
 | `tools/round.py` | Plays and films one round, to see how a skill works and what a script earns |

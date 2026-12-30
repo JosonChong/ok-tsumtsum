@@ -18,8 +18,11 @@ NAMES = {'gaston': 'Gaston ガストン', 'lightyear': 'Captain Lightyear キャ
          'luke': 'Jedi Luke ジェダイルーク', 'chernabog': 'Night Chernabog 闇夜の魔人チェルナボーグ',
          'stitch': 'Driver Stitch 運転士スティッチ', 'rey': 'Rey & BB-8 レイ&BB-8',
          'malleus': 'Masquerade Dress Malleus マスカレードドレス マレウス', 'rose': 'Rose ローズ・D・ブケイター',
+         'cinderella': 'Cinderella シンデレラ',
          'hatmickey': 'Fashion Hat Mickey おしゃれハットミッキー',
-         'snowqueen': 'Snow Queen Elsa スノークイーン エルサ', 'elsaolaf': 'Elsa & Olaf エルサ&オラフ'}
+         'snowqueen': 'Snow Queen Elsa スノークイーン エルサ', 'elsaolaf': 'Elsa & Olaf エルサ&オラフ',
+         'elsa': 'Elsa エルサ', 'eeyore': 'Eeyore イーヨー', 'prince': 'Prince 王子',
+         'kingcandy': 'King Candy キャンディ大王', 'vanessa': 'Vanessa ヴァネッサ'}
 LEVELS = {'lightyear': 6}  # Tsums whose script depends on the skill level, and the level until it's set
 HEAD = 845, 1595, 120, 105  # left, top, width, height of the head on the button, 1080 pixels wide
 EDGE = (785, 1590), (785, 1650), (785, 1710), (830, 1738), (980, 1738), (1030, 1710), (1030, 1650)  # of the button
@@ -29,6 +32,7 @@ SPOT = 32  # how much one spot may differ; costumes of one character differ by 4
 SKILL_BUTTON = 85, 1575, 170, 160  # during a round: left, top, width, height around the head on the skill button
 FACE = slice(30, 95), slice(18, 102)  # of a picture: the part without background
 SMALLER = {'rey': .74, 'elsaolaf': .74}  # on the skill button; two Tsums share it
+IN_LIST = .88  # size of the heads in the list of Tsums
 BUBBLE = slice(0, 30), slice(75, None)  # of the store, over the corner of the head
 
 
@@ -52,6 +56,14 @@ def same(area, picture):
     difference = np.abs(here - there).max(2)
     difference[BUBBLE] = 0
     return score if difference.max() < SPOT else 0
+
+
+def in_list(face):
+    """(Tsum with a script that a picture from the list of Tsums shows, how sure that is), or None."""
+    face = cv2.resize(face, None, fx=1 / IN_LIST, fy=1 / IN_LIST, interpolation=cv2.INTER_LINEAR)
+    scores = {name: cv2.matchTemplate(face, cv2.imread(str(FOLDER / f'{name}.png'))[FACE], cv2.TM_CCOEFF_NORMED).max() for name in NAMES}
+    best = max(scores, key=scores.get)
+    return (best, float(scores[best])) if scores[best] > 0.95 else None
 
 
 def on_button(frame):

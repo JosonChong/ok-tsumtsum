@@ -17,8 +17,8 @@ import numpy as np
 import pytest
 
 from src.config import config
-from src.game import bluestacks, buttons, coins, settings
-from src.game.board import GLOWING, Board, find_circles, glowing, plan_chains
+from src.game import bingo_words, bluestacks, buttons, coins, settings
+from src.game.board import GLOWING, Board, around_ice, find_bubbles, find_circles, glowing, in_ice, in_sight, longer_chain, neighbours, new_coins, not_missed, plan_any, plan_chains, with_coin, with_saved
 from src.game.device import Device, DeviceError, decode_screencap
 from src.game.host import ROOT, Host, ScriptError
 from src.game import tilt as tilting
@@ -38,6 +38,9 @@ class FakeDevice:
 
     def screenshot(self):
         return self.image
+
+    def look_soon(self, seconds):
+        pass
 
     def shell(self, command, timeout=30):
         self.commands.append(command)
@@ -454,7 +457,8 @@ def app_tasks():
 
 def test_tasks_have_their_own_settings_and_do_only_their_part():
     tasks = app_tasks()
-    assert [t.name for t in tasks.values()] == ['Tsum Tsum', 'Play Game', 'Hearts', 'Pull Tsums', 'Heart Sender Report']
+    assert [t.name for t in tasks.values()] == ['Tsum Tsum', 'Play Game', 'Hearts', 'Pull Tsums', 'Bingo Missions',
+                                                  'Heart Sender Report']
     names = [name for t in tasks.values() for name in t.default_config]
     assert len(names) == len(set(names))
     tasks['TsumTask'].config['Japan Version'] = True
@@ -658,7 +662,7 @@ def test_lock_in_the_results_is_seen_once(tmp_path, screen, locked):
     host.new_round(5)
     host.end_round()
     host.frame()
-    assert host.lock_seen() == locked
+    assert host.lock_seen() is locked  # not NumPy's kind of bool, which the script can't take
     assert not host.lock_seen()
 
 
@@ -1133,7 +1137,7 @@ def test_a_tsums_own_skill_is_played(tmp_path, name):
         ts.skillType = type;
         ts.isRunning = true;
         ts.checkSkillReadiness = function () {{ return 'active'; }};
-        ts.scanBoardQuick = function () {{ if (++looks > 3) this.isRunning = false; return {{}}; }};
+        ts.scanBoardQuick = function () {{ if (++looks > 3) this.isRunning = false; return {{dark: looks > 1}}; }};
         ts.sleep = ts.linkChains = function () {{}};
         ts.playRound();
         [used, type].join();
@@ -1184,6 +1188,57 @@ def test_the_phone_is_held_upright_during_the_whole_round(tmp_path):
     ''') == 'down,down'
 
 
+@pytest.mark.parametrize('seen, room, let_go', [([4], 1, 3), ([6, 5, 4], 1, 1), ([3], 1, 3), ([9, 9, 9, 9, 9], 1, 0), ([6], 15, 3)])
+def test_a_tsum_too_many_is_taken_out_of_the_chain(tmp_path, seen, room, let_go):
+    """Between two of a chain the finger can take a third one. Then a chain for one coin gives three."""
+    result = make_host(tmp_path, FakeDevice()).run("""
+        ts = new Tsum(true, false, Logs);
+        var seen = SEEN, at;
+        ts.sleep = function () {};
+        __countChain = function (x, y, width, height, held) { return held ? seen.shift() : 0; };
+        ts.holdTsums = function (path) { at = path[path.length - 1][0]; return {x: at, y: 0}; };
+        var up;
+        tapUp = function (x) { up = x; };
+        ts.linkCounted([[0, 0], [1, 0], [2, 0], [3, 0]], ROOM);
+        String(up)""".replace('SEEN', json.dumps(seen)).replace('ROOM', str(room)))
+    assert int(result) == let_go
+
+
+def test_the_giant_bubbles_of_a_skill_are_seen():
+    """Miss Bunny makes them. Up to ten of them filled the board, and nothing was left to link."""
+    bubbles = np.array(find_bubbles(cv2.imread(str(SCREENS / 'giant_bubbles.jpg'))))
+    assert len(bubbles) == 8 and np.abs(bubbles - (230, 340)).max(1).min() < 6
+
+
+@pytest.mark.parametrize('place, filled', [(0, 3), (1, 9), (2, 10)])
+def test_how_full_the_skill_is(tmp_path, place, filled):
+    screen = np.zeros((1920, 1080, 3), np.uint8)
+    screen[1520:1750, 40:280] = cv2.imread(str(SCREENS / 'skill_dial.png'))[:, place * 240:(place + 1) * 240]
+    device = FakeDevice()
+    device.image = screen
+    result = make_host(tmp_path, device).run('ts = new Tsum(true, false, Logs); ts.skillFilled()')
+    assert abs(float(result) * 12 - filled) < 0.01
+
+
+def test_a_round_for_coins_watches_the_skill_of_every_tsum(tmp_path):
+    """Elsa & Olaf's script starts it itself. The game uses a full one after the round, and that gives coins."""
+    assert make_host(tmp_path, FakeDevice()).run('''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        ts.skillType = 'no_skill';
+        ts.isRunning = true;
+        playBetter.aim([{exact: 399, every: 0}]);
+        playBetter.goal();
+        var seen, looks = 0;
+        ts.checkSkillReadiness = function () { return 'active'; };
+        ts.scanBoardQuick = function () { if (++looks > 5) this.isRunning = false; var board = []; board.chains = []; return board; };
+        ts.playExactly = function (board, ready) { seen = ready; this.isRunning = false; return true; };
+        ts.tap = ts.linkChains = ts.sleep = function () {};
+        ts.playRound();
+        String(seen);
+    ''') == 'true'
+
+
 def test_a_skill_started_between_the_chains_is_played(tmp_path):
     host = make_host(tmp_path, FakeDevice())
     result = host.run('''
@@ -1199,9 +1254,9 @@ def test_a_skill_started_between_the_chains_is_played(tmp_path):
         ts.tap = function (p) { if (p === Button.gameSkill1) taps++; };
         ts.sleep = ts.popGameBubbles = function () {};
         ts.scanBoardQuick = function () {
-            var t = {tsumIdx: '0', x: 5, y: 5}, board = [t, t, t];
+            var board = [5, 50, 95].map(function (x) { return {tsumIdx: '0', x: x, y: 5}; });
             this.gameBubbles = [];
-            board.chains = looks++ === 1 ? [board.slice(), board.slice()] : [];
+            board.chains = looks++ === 1 ? [board.slice(), board.map(function (t) { return {tsumIdx: '0', x: t.x, y: 90}; })] : [];
             board.dark = looks === 1 || looks === 5;  // the first one isn't from a tap, then it's bright for a while
             now += 600;
             if (looks > 6) this.isRunning = false;
@@ -1225,22 +1280,24 @@ def test_mail_with_a_tsum_is_closed(tmp_path, screen, close):
 
 def texts_of_the_app():
     """Every text the app shows, in English."""
-    found = {'Tsums', *(tsums.english(name) for name in tsums.NAMES)}
+    found = {'Tsums', 'Bingo', *(tsums.english(name) for name in tsums.NAMES)}
     for task in app_tasks().values():
         found |= {task.name, task.description, *task.default_config, *task.config_description.values()}
         for kind in task.config_type.values():
             found |= set(kind['options'])
     found |= set(next(s for s in settings.load()[1] if s.key == 'skillType').options)
-    for module in ('src.gui.TsumTab', 'src.tasks.GameTask'):
+    for module in ('src.gui.TsumTab', 'src.gui.BingoTab', 'src.tasks.GameTask'):
         module = importlib.import_module(module)
-        for name in ('COPY', 'COPIED', 'SHARED', 'PROBLEMS'):
+        for name in ('COPY', 'COPIED', 'SHARED', 'PROBLEMS', 'COLUMNS', 'STYLES', 'MISSING'):
             value = getattr(module, name, '')
-            found |= set(value.values()) if isinstance(value, dict) else {value}
+            found |= set(value.values()) if isinstance(value, dict) else {value} if isinstance(value, str) else set(value)
+    found |= {*bingo_words.GOALS.values(), *bingo_words.SCOPES.values(), *bingo_words.CONDITIONS.values(), *bingo_words.PRIZES}
     found |= set(re.findall(r"finish\('(.+?)'\)", (ROOT / 'src/game/pull.js').read_text('utf-8')))
     for file in (ROOT / 'src').rglob('*.py'):
         for node in ast.walk(ast.parse(file.read_text('utf-8'))):
             if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) and \
-                    getattr(node.func, 'attr', getattr(node.func, 'id', '')) in ('tr', '_tr', 'Exception', 'DeviceError'):
+                    getattr(node.func, 'attr', getattr(node.func, 'id', '')) in ('tr', '_tr', 'Exception', 'DeviceError', 'Lost',
+                                                                             'AIError'):
                 found.add(node.args[0].value)
     return {text for text in found if re.search('[A-Za-z]{2}', text)}
 
@@ -1317,6 +1374,13 @@ def test_what_a_round_earned_is_remembered(tmp_path):
     assert earned == {'rounds': 2, 'before': 16796, 'after': 25194, 'seconds': 200,
                       'minute': round((25194 - 2300) / 200 * 60)}
     assert coins.results(tmp_path / 'none') == {}
+
+
+def test_a_tsum_with_its_own_script_saves_up_too():
+    """Elsa & Olaf start their skills themselves, and cleared what was saved for a chain of 40."""
+    text = (ROOT / 'src/game/play.js').read_text(encoding='utf-8')
+    round_ = text[text.index('Tsum.prototype.playRound'):text.index('Tsum.prototype.linkToExactly')]
+    assert round_.index('var kept = saving()') < round_.index('if (!kept && tsum && tsum.look')
 
 
 def test_a_huge_bonus_does_not_make_a_tsum_look_good(tmp_path):
@@ -1651,3 +1715,924 @@ def test_the_next_round_starts_from_the_home_tab_after_the_results(tmp_path):
         JSON.stringify([taps, Page.FriendPage.next]);''')
     (score, home), play = json.loads(taps)
     assert score == ['ScorePage', 1, 1] and home == ['ProfilePage', play['x'], play['y']]
+
+
+@pytest.mark.parametrize('started', [False, True])
+def test_cinderella_links_everything_once_her_animation_is_over(tmp_path, started):
+    # Two looks before the board goes dark, if her skill was full already; then 3 dark ones, 4 seconds to link, and dark again.
+    lengths = make_host(tmp_path, FakeDevice()).run(f'''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.use('cinderella');
+        ts.isRunning = true;
+        var now = 5000, looks = {2 if started else 0}, over = 0, linked = [], own = playBetter.tsums.cinderella;
+        Date.now = function () {{ return now; }};
+        ts.skillReady = function () {{ return false; }};
+        ts.tap = ts.popGameBubbles = function () {{}};
+        ts.sleep = function (ms) {{ now += ms; }};
+        ts.linkAll = function (paths) {{ now += 240; paths.forEach(function (p) {{ linked.push(p.length); }}); }};
+        ts.scanBoardQuick = function () {{
+            now += 170;
+            this.gameBubbles = [];
+            looks++;
+            var board = [], any = own.any.call(this), dark = looks > 2 && looks < 6 || over && now > over;
+            if (looks === 6) over = now + 4000;
+            for (var i = 0; i < 12; i++) board.push({{tsumIdx: '0', x: 5 * i, y: 5}});
+            board.dark = !!dark;
+            board.chains = dark ? [] : [board.slice(0, any || 3)];
+            return board;
+        }};
+        own.roundStart.call(ts);
+        own.skill.call(ts, {{}}, {'now' if started else 0});
+        linked.join();
+    ''')
+    lengths = lengths.split(',')
+    assert len(lengths) >= 8 and set(lengths) == {'12'}
+
+
+def test_cinderella_pops_the_bubbles_before_her_next_skill(tmp_path):
+    # They are in the way during the skill. While it fills, only bubbles that lie apart are popped together.
+    device = FakeDevice()
+    touched = make_host(tmp_path, device).run('''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.use('cinderella');
+        ts.isRunning = true;
+        var now = 5000, looks = 0, done = [], own = playBetter.tsums.cinderella, full = false;
+        Date.now = function () { return now; };
+        sleep = function (ms) { now += ms; };
+        tap = function (x, y) { done.push('bubble'); };
+        ts.skillReady = function () { return full; };
+        ts.tap = function (button) { if (looks > 30) done.push(button === Button.gameSkill1 ? 'skill' : 'other'); };
+        ts.sleep = function (ms) { now += ms; };
+        ts.linkAll = function () { now += 240; };
+        ts.scanBoardQuick = function () {
+            now += 170;
+            looks++;
+            var W = this.playResizeWidth, H = this.playResizeHeight, board = [], end = !this.anyUntil && looks > 6;
+            if (end && looks < 30) looks = 30;
+            board.dark = looks > 2 && looks < 6 || looks === 30 || looks > 33;
+            this.gameBubbles = looks > 30 ? [{x: 0.5 * W, y: 0.9 * H}, {x: 0.6 * W, y: 0.9 * H}] : [];
+            full = looks > 31;
+            if (looks > 30) done.push('look');
+            board.chains = [];
+            return board;
+        };
+        own.roundStart.call(ts);
+        own.skill.call(ts, {}, 0);
+        done.join(' ');
+    ''')
+    assert touched.startswith('look bubble look bubble bubble skill')
+
+
+def test_the_fever_bar_is_read():
+    frame, found = np.zeros((1920, 1080, 3), np.uint8), []
+    for strip in np.split(cv2.imread(str(Path(__file__).parent / 'screens' / 'fever.png')), 6):
+        frame[1600:1700, 310:770] = strip
+        found += [coins.fever(frame), coins.fever(cv2.resize(frame, (540, 960)))]
+    assert found[:4] == [-1] * 4  # filling, and full: the fever is about to start
+    assert 0.1 < min(found[4:6]) <= max(found[4:6]) < 0.4
+    # A skill can put something bright behind the bar.
+    assert found[6:8] == [-1, -1] and 0.4 < found[8] < 0.8 and 0 <= found[10] < 0.2
+
+
+def test_the_skill_waits_for_the_end_of_a_fever(tmp_path):
+    kept = make_host(tmp_path, FakeDevice()).run('''
+        playBetter(true);
+        var left = 0, seconds = 30;
+        __secondsLeft = function () { return seconds; };
+        __fever = function () { return left; };
+        playBetter.aim([{fever: true}]);
+        playBetter.goal();
+        var found = [-1, 1, 0.5, 0.3, 0].map(function (value) { left = value; return playBetter.saving(); });
+        seconds = 3;  // too late to wait
+        found.concat(playBetter.saving()).join(' ');
+    ''')
+    assert kept == 'false false false true true false'
+
+
+@pytest.mark.parametrize('left, popped', [(-1, 3), (0.9, 0), (0.2, 0)])
+def test_bubbles_fill_the_bar_between_two_fevers(tmp_path, left, popped):
+    assert make_host(tmp_path, FakeDevice()).run('''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        ts.isRunning = ts.clearBubbles = true;
+        var popped = -1;
+        __secondsLeft = function () { return 30; };
+        __fever = function () { return LEFT; };
+        ts.holdTsums = function () { return {x: 0, y: 0}; };
+        ts.maybeAutoTapSkill = function () {};
+        ts.popGameBubbles = function () { popped = this.gameBubbles.length; };
+        playBetter.aim([{fever: true}]);
+        playBetter.goal(ts);
+        ts.gameBubbles = [{x: 1, y: 1}, {x: 2, y: 2}, {x: 3, y: 3}];
+        ts.linkChains([[{x: 1, y: 1}, {x: 2, y: 1}, {x: 3, y: 1}]], []);
+        popped;
+    '''.replace('LEFT', str(left))) == popped
+
+
+@pytest.mark.parametrize('goal, wanted', [({'exact': 256}, 256), ({'exact': 26, 'every': 100}, 26), ({'exact': 6, 'every': 10}, 6)])
+def test_it_stops_at_a_certain_number_of_coins(tmp_path, goal, wanted):
+    coins, chains = make_host(tmp_path, FakeDevice()).run('''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        ts.isRunning = true;
+        playBetter.aim([Object.assign({every: 0}, GOAL)]);
+        var now = 5000, coins = 0, links = 0, holding = 0, real = {3: 0, 4: 1, 5: 3, 6: 5, 7: 7, 8: 10};
+        Date.now = function () { return now; };
+        __coinsNow = function () { return coins; };
+        __secondsLeft = function () { return 30; };
+        ts.sleep = function (ms) { now += ms; };
+        var held = 0;
+        // Every third time the finger takes one along that is in between. Going back takes out that one and the last one.
+        ts.holdTsums = function (path, begin) { holding = begin ? path.length + (++held % 3 ? 0 : 1) : holding - 2; return {x: 0, y: 0}; };
+        __countChain = function (x, y, width, height, on) { return on ? Math.max(holding, 3) : 0; };
+        tapUp = function () { now += 100; coins += real[holding] || 0; links++; };
+        var chain = function (n) { return Array(n + 1).join('.').split('').map(function () { return {x: 1, y: 1}; }); };
+        playBetter.goal(ts);
+        for (var i = 0; i < 400; i++) ts.linkToExactly({chains: [chain(8), chain(5), chain(3)]});
+        coins + ' ' + links;
+    '''.replace('GOAL', json.dumps(goal))).split()
+    assert int(coins) == wanted and int(chains) < 150
+
+
+@pytest.mark.parametrize('wanted, skill, used', [(399, 250, 1), (399, 30, 5), (150, 20, 0)])
+def test_an_exact_number_of_coins_ends_without_bubbles_and_skill(tmp_path, wanted, skill, used):
+    """The game would pop them after the round and use the skill if it's full: more coins."""
+    result = json.loads(make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        ts.isRunning = ts.clearBubbles = true;
+        ts.maybeAutoTapSkill = function () { throw 'skill'; };
+        playBetter.aim([{exact: WANTED, every: 0}]);
+        var now = 5000, coins = 0, bubbles = 2, own = 0, used = 0, held = [];
+        var real = {3: 0, 4: 1, 5: 3, 6: 5, 7: 7, 8: 10, 9: 13, 10: 16, 12: 26};
+        Date.now = function () { return now; };
+        __coinsNow = function () { return coins; };
+        __secondsLeft = function () { return 30; };
+        ts.sleep = function (ms) { now += ms; };
+        ts.tap = function (at) { if (at === Button.gameSkill1) { coins += SKILL; own = 0; used++; } };
+        ts.holdTsums = function (path) { held = path; return {x: 0, y: 0}; };
+        tapUp = function () {
+          now += 100;
+          coins += real[held.length];
+          if (held.length >= 7) bubbles++;
+          if (held.own) own += held.length;
+        };
+        ts.popGameBubbles = function () { coins += 9 * this.gameBubbles.length; bubbles -= this.gameBubbles.length; };
+        function chain(n, kind) {
+          return Array(n + 1).join('.').split('').map(function () { return {x: kind === '1' ? 200 : 1, y: 1, tsumIdx: kind}; });
+        }
+        ts.holdTsums = function (path) { held = path; held.own = path[0][0] > 0.5; return {x: 0, y: 0}; };
+        __countChain = function () { return held.length; };
+        ts.skillFilled = function () { return Math.min(own / 14, 1); };
+        playBetter.goal(ts);
+        for (var i = 0; i < 600; i++) {
+          now += 50;
+          ts.gameBubbles = Array(bubbles + 1).join('.').split('').map(function () { return {x: 1, y: 1}; });
+          ts.playExactly({chains: [chain(12, '2'), chain(9, '1'), chain(5, '2')], likely: '1'}, own >= 14);
+        }
+        JSON.stringify([coins, bubbles, own >= 14, used])""".replace('WANTED', str(wanted)).replace('SKILL;', f'{skill};')))
+    assert result == [wanted, 0, False, used]
+
+
+ROUND = """
+    playBetter(true);
+    ts = new Tsum(true, false, Logs);
+    ts.isRunning = true;
+    var now = 5000, page = 'GamePlaying', done = [];
+    Date.now = function () { return now; };
+    ts.sleep = function (ms) { now += ms; };
+    ts.isOver = function () { return now > 60000; };
+    ts.screenshot = function () { return 0; };
+    ts.getColor = releaseImage = function () { return {r: 0, g: 0, b: 0}; };
+    absColor = function () { return now <= 60000 ? 0 : 999; };  // the pause button
+    ts.checkSkillReadiness = function () { return 'inactive'; };
+    ts.findPage = function () { return page; };
+    __secondsLeft = function () { return 30; };
+    __newRound = __endRound = __dontCount = __tilt = function () {};
+    ts.requestTsumMonitor = function () {};
+    ts.goGamePlayingPage = function () { done.push('start'); page = 'GamePlaying'; };
+"""
+
+
+@pytest.mark.parametrize('aim, coins, wanted', [
+    ({'exact': 256, 'every': 0}, 300, ['start', 'again', 'start', 'again', 'start', 'again', 'start', 'home']),
+    ({'exact': 256, 'every': 0}, 256, ['start']), ({'exact': 26, 'every': 100}, 300, ['start'])])
+def test_a_round_with_too_many_coins_is_left(tmp_path, aim, coins, wanted):
+    done = json.loads(make_host(tmp_path, FakeDevice()).run(ROUND + """
+        playBetter.aim([AIM]);
+        __coinsNow = function () { return COINS; };
+        ts.scanBoardQuick = function () { now += 50; return {chains: [], likely: '-1'}; };
+        ts.tap = function (at) {
+          if (at === Button.gamePause) page = 'GamePause';
+          else if (page === 'GamePause') { done.push(at.x < 540 ? 'again' : 'home'); page = ''; }
+        };
+        playBetter.goal(ts);
+        ts.taskPlayGameQuick();
+        JSON.stringify(done)""".replace('AIM', json.dumps(aim)).replace('COINS', str(coins))))
+    assert done == wanted
+
+
+def test_the_own_ones_are_linked_again_when_the_button_shows_the_last_ones(tmp_path):
+    """They take a moment to get there. Three chains in a row once filled the skill, for 230 coins too many."""
+    lengths = make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        var now = 5000, own = Array(12).fill({tsumIdx: '1'});
+        Date.now = function () { return now; };
+        ts.skillFilled = function () { return 0.25; };
+        ts.exact = {};
+        [0, 600, 600, 2000].map(function (ms) {
+          now += ms;
+          return ts.safeOwn({chains: [own], likely: '1'}, []).map(function (c) { return c.length; }).join() || 0;
+        }).join(' ')""")
+    assert lengths == '6 0 0 6'
+
+
+@pytest.mark.parametrize('coins, chains, linked', [
+    (398, [3, 5, 4, 3], '4'), (397, [3, 5, 4, 4], '4 4'), (398, [3, 3, 3], '3'), (396, [6, 3, 4], '5'), (399, [4, 3], ''),
+    (398, [-3], 'fan 3'), (398, [-3, 3], '3'), (398, [-5, 3], '4')])
+def test_the_last_coins_come_without_threes(tmp_path, coins, chains, linked):
+    """They give none, take time, can catch a fourth Tsum and bring own ones. -3: a chain of the own ones."""
+    result = make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.aim([{exact: 399, every: 0}]);
+        var now = 5000, done = [];
+        Date.now = function () { return now; };
+        __coinsNow = function () { return COINS; };
+        __secondsLeft = function () { return 30; };
+        ts.sleep = function () {};
+        ts.tap = function (at) { if (at === Button.gameRand) done.push('fan'); };
+        ts.skillFilled = function () { return 0; };
+        ts.linkCounted = function (path) { done.push(path.length); return path.length; };
+        playBetter.goal(ts);
+        ts.exact = {coins: COINS, time: 0, sum: 0};
+        var board = {chains: CHAINS.map(function (n) { return Array(Math.abs(n)).fill({x: 1, y: 1, tsumIdx: n < 0 ? '1' : '2'}); }), likely: '1'};
+        ts.linkToExactly(board);
+        if (done[0] === 'fan') ts.linkToExactly(board);  // it didn't help
+        done.join(' ')""".replace('COINS', str(coins)).replace('CHAINS', json.dumps(chains)))
+    assert result == linked
+
+
+def test_the_own_ones_are_free_if_the_skill_only_changes_tsums(tmp_path):
+    """Storm Trooper's gives no coins, but after the round the game would use it and link them all."""
+    result = make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        var left = 30, own = Array(12).fill({tsumIdx: '1'}), other = Array(5).fill({tsumIdx: '2'});
+        __secondsLeft = function () { return left; };
+        __coinsNow = function () { return 240; };
+        ts.skillFilled = function () { return 0.9; };
+        [[true, 30], [true, 5], [false, 30]].map(function (now) {
+          playBetter.aim([{exact: 256, every: 0, changes: now[0]}]);
+          playBetter.goal(ts);
+          ts.exact = {skill: now[0] ? 0 : 200};
+          left = now[1];
+          return ts.safeOwn({chains: [own, other], likely: '1'}, [other]).length;
+        }).join(' ')""")
+    assert result == '1 0 0'
+
+
+@pytest.mark.parametrize('bubbles, changes, gave', [([1, 1], True, 0), ([1, 3], True, 30), ([0, 0], True, 0), ([0, 0], False, 150)])
+def test_a_bubble_from_before_the_skill_is_not_its_gain(tmp_path, bubbles, changes, gave):
+    """Storm Trooper's skill gives nothing, but it was taken for 15 coins. Flower's flowers wait for a tap: it seemed to
+    give nothing, and was used with 28 coins to go."""
+    assert make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.aim([{exact: 256, every: 0, changes: CHANGES}]);
+        var now = 5000, bubbles = BUBBLES;
+        Date.now = function () { return now; };
+        __coinsNow = function () { return 22; };
+        __secondsLeft = function () { return 50; };
+        ts.sleep = function (ms) { now += ms; };
+        ts.tap = ts.linkChains = function () {};
+        playBetter.goal(ts);
+        for (var i = 0; i < 200 && !(ts.exact && ts.exact.skill !== undefined); i++) {
+          ts.gameBubbles = Array(bubbles[ts.exact && ts.exact.fired ? 1 : 0]).fill({x: 1, y: 1});
+          ts.playExactly({chains: [], likely: '1'}, true);
+        }
+        ts.exact.skill""".replace('BUBBLES', json.dumps(bubbles)).replace('CHANGES', json.dumps(changes))) == gave
+
+
+@pytest.mark.parametrize('misses, gone', [(0, 3), (1, 3), (9, 1)])
+def test_going_back_in_a_chain_is_checked_on_the_screen(tmp_path, misses, gone):
+    """The game took back one of several, the app went on from the wrong Tsum, and nothing more was linked."""
+    assert make_host(tmp_path, FakeDevice()).run("""
+        ts = new Tsum(true, false, Logs);
+        var linked = 11, misses = MISSES;
+        ts.sleep = function () {};
+        __countChain = function () { return linked; };
+        ts.holdTsums = function (path) {
+          if (linked === 10 && misses-- > 0) return;
+          if (path[0][0] === linked) linked--;
+        };
+        ts.goBack([[11, 0], [10, 0], [9, 0], [8, 0]])""".replace('MISSES', str(misses))) == gone
+
+
+def test_a_tsum_that_was_taken_along_is_where_the_finger_passed_it():
+    """It was put at the start of the chain, so going back went to the wrong neighbour and took out nothing."""
+    from src.game.board import taken_along
+    points = np.array([(0, 0), (60, 0), (120, 0), (180, 0), (240, 0), (150, 12), (285, 0)], float)
+    assert taken_along(points, [0, 1, 2, 3, 4], [5]) == [0, 1, 2, 5, 3, 4]
+    assert taken_along(points, [0, 1, 2, 3, 4], [6]) == [0, 1, 2, 3, 4, 6]
+    assert taken_along(points, [0, 1], []) == [0, 1] and taken_along(points, [], [5]) == [5]
+
+
+def test_coins_of_a_chain_are_counted_while_the_board_flashes():
+    """In the last 5 seconds the board flashes blue. The app saw 9 of 21, and believed that going back had failed."""
+    image = cv2.resize(cv2.imread(str(SCREENS / 'held_in_flash.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+    assert len(new_coins(image, [])) + 3 == 21
+
+
+def test_a_round_with_a_plus_tsum_is_recognized(tmp_path):
+    """It has a second counter and another button with a fan. The app took it for an unknown page and didn't play."""
+    from src.game import coins
+    screen = cv2.resize(cv2.imread(str(SCREENS / 'plus_tsum.jpg')), (1080, 1920))
+    assert coins.during(screen) == 0 and coins.seconds_left(screen) == 65
+    device = FakeDevice()
+    device.screenshot = lambda *args, **kwargs: screen.copy()
+    assert make_host(tmp_path, device).run("""
+        ts = new Tsum(true, false, Logs);
+        ts.isRunning = true;
+        ts.findPage(1, 200)""") == 'GamePlaying'
+
+
+@pytest.mark.parametrize('coins, skill, changes, filled, linked', [
+    (20, 100, False, 0.9, '6 3'),  # room for one more: fill it, without coins from others
+    (20, 100, True, 0.9, '6 8'),  # it gives none
+    (180, 200, False, 0.1, '8 6'),  # no more room for it, but far from full
+    (180, 200, False, 0.6, '6')])  # no bubble any more
+def test_a_skill_is_not_full_once_more_when_there_is_no_room_for_it(tmp_path, coins, skill, changes, filled, linked):
+    """Nick's gives 100 coins. It was full again with 56 to go, as bubbles clear own ones too."""
+    assert make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.aim([{exact: 350, every: 0, changes: CHANGES}]);
+        playBetter.goal(ts);
+        var done = [], now = 9000;
+        Date.now = function () { return now; };
+        __coinsNow = function () { return COINS; };
+        __secondsLeft = function () { return 40; };
+        ts.sleep = ts.tap = function () {};
+        ts.gameBubbles = [];
+        ts.skillFilled = function () { return FILLED; };
+        ts.linkChains = function (chains) { done = chains.map(function (c) { return c.length; }); };
+        ts.exact = {seen: 0, skill: SKILL};
+        var chain = function (n, kind) { return Array(n).fill({x: 1, y: 1, tsumIdx: kind}); };
+        ts.playExactly({chains: [chain(6, '1'), chain(8, '2')], likely: '1'}, false);
+        done.join(' ')""".replace('CHANGES', json.dumps(changes)).replace('COINS', str(coins)).replace('SKILL', str(skill))
+                      .replace('FILLED', str(filled))) == linked
+
+
+def test_a_round_without_coins_is_started_again(tmp_path):
+    """The board was full of own Tsums, which would have filled the skill: 20 seconds with nothing but threes."""
+    assert make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.aim([{exact: 230, every: 0}]);
+        playBetter.goal(ts);
+        var now = 9000, chain = Array(3).fill({x: 1, y: 1, tsumIdx: '2'}), lost = [], coins = 100;
+        Date.now = function () { return now; };
+        __coinsNow = function () { return coins; };
+        __secondsLeft = function () { return 40; };
+        ts.sleep = ts.tap = ts.linkChains = function () {};
+        ts.gameBubbles = [];
+        ts.skillFilled = function () { return 0.6; };
+        function play(seconds, skill) {
+          ts.exact = {seen: 0, skill: skill};
+          for (var i = 0; i < seconds; i++, now += 1000) ts.playExactly({chains: [chain], likely: '1'}, false);
+          lost.push(!!ts.exact.lost);
+        }
+        play(10, 150);
+        play(15, 150);
+        play(15, 100);  // still filling the skill
+        lost.join()""") == 'false,true,false'
+
+
+def test_goofy_and_the_bear_are_two_tsums():
+    """Both have a white face. The app linked them with each other for 25 seconds, and the game took none of it."""
+    from src.game.board import SIZE, Board
+    image = cv2.resize(cv2.imread(str(SCREENS / 'goofy_and_bear.jpg')), (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    board = Board(5)
+    points, kinds = board.read(image)
+    kind = lambda x, y: kinds[np.hypot(*(points - np.array([x, y]) * SIZE / 1080).T).argmin()]
+    goofys = {kind(*at) for at in ((630, 310), (575, 700), (1000, 180))}
+    bears = {kind(*at) for at in ((75, 440), (75, 580), (1010, 330), (980, 510))}
+    assert len(goofys) == len(bears) == 1 and goofys != bears
+    assert points[:, 1].max() < 372  # nothing on the blue edge below
+
+
+def test_chains_that_the_game_does_not_take_are_given_up(tmp_path):
+    assert make_host(tmp_path, FakeDevice()).run("""
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        var now = 5000, at = function (x) { return {x: x, y: 50, tsumIdx: '1'}; };
+        Date.now = function () { return now; };
+        var chain = [20, 40, 60, 80, 100, 120].map(at), other = [20, 40, 60].map(function (x) { return {x: x, y: 150}; });
+        function look(paths) { now += 400; return ts.withoutFailed(paths).map(function (p) { return p.length; }).join(); }
+        var looks = [look([chain.slice(0, 3)]), look([chain.slice(0, 3).reverse()]), look([chain.slice(0, 3)]),
+          look([chain, other])];  // only what comes after it
+        now += 9000;
+        looks.push(look([chain]));  // the Tsums have moved since then
+        chain.saved = true;
+        looks.push(look([chain]), look([chain]), look([chain]));
+        looks.join(' ')""") == '3 3  4,3 6 6 6 6'
+
+
+def test_missed_tsums_are_found_for_a_long_chain():
+    """The app saw 24 of 27 Svens, and those next to a gap couldn't be linked with each other."""
+    from src.game.board import SIZE, Board, plan_chains
+    image = cv2.resize(cv2.imread(str(SCREENS / 'svens.jpg')), (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    chains = []
+    for thorough in (False, True):
+        points, kinds = Board(5).read(image, all_of_them=thorough)
+        sven = np.bincount(kinds).argmax()
+        chains.append(((kinds == sven).sum(), len(plan_chains(points, kinds, 90, save=20, most=36)[0])))
+    assert chains[1][0] == 27 and chains[1][1] > chains[0][1] >= 20
+    near = np.hypot(*(points[:, None] - points[None]).transpose(2, 0, 1)) + 99 * np.eye(len(points))
+    assert near.min() > 30  # none twice
+
+
+def test_a_giant_tsum_counts_as_five():
+    """25 Olafs were enough for a chain of 32, as two of them were giants. The app waited for 32 normal ones."""
+    from src.game.board import SIZE, Board, length, plan_chains, sizes
+    image = cv2.resize(cv2.imread(str(SCREENS / 'giant_tsums.jpg')), (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    board = Board(5)
+    points, kinds = board.read(image)
+    assert sorted((round(x, -1), round(y, -1)) for x, y in board.giants) == [(290, 210)]  # the other one is cut off
+    size = sizes(points, board.giants)
+    olaf = kinds[size > 1][0]
+    assert (kinds[size > 1] == olaf).all() and (kinds == olaf).sum() == 24
+    chain = plan_chains(points, kinds, 90, save=20, most=36, size=size)[0]
+    assert set(kinds[chain]) == {olaf} and length(chain, size) >= 20 and length(chain, size) == len(chain) + 4
+    for name in 'saved_chain_blue_before', 'saved_chain_28_before', 'ice_white', 'snow_whites_before':
+        board = Board(5)
+        board.read(cv2.resize(cv2.imread(str(SCREENS / f'{name}.jpg')), (SIZE, SIZE), interpolation=cv2.INTER_AREA))
+        assert not len(board.giants), name
+
+
+def test_a_long_chain_gets_out_of_a_dead_end():
+    """Genie's chain ended at 26 of 33: the way on was many links back."""
+    from src.game.board import way_around
+    # 0-1-2-3-4-5 is linked and 5 leads nowhere. From 2 it goes on to 6, 7, 8, 9, 10.
+    near = [{1}, {0, 2}, {1, 3, 6}, {2, 4}, {3, 5}, {4}, {2, 7}, {6, 8}, {7, 9}, {8, 10}, {9}]
+    back, more = way_around(near, 6, {6, 7, 8, 9, 10}, 8)
+    assert back == [4, 3, 2] and more == [6, 7, 8, 9, 10]
+    assert way_around(near[:6], 6, set(), 8) is None  # nothing better
+
+
+def test_the_pause_menu_is_recognised(tmp_path):
+    host = make_host(tmp_path, FakeDevice('pause_jp.jpg'))
+    assert host.run('ts = new Tsum(true, false, Logs); ts.findPage(1, 0)') in ('GamePause', 'ClosePage')
+
+
+def test_a_skill_that_waits_for_a_tap_gets_one(tmp_path):
+    """Sorcerer Mickey's did, and the app waited for its end."""
+    first = make_host(tmp_path, FakeDevice()).run(ROUND + """
+        ts.scanBoardQuick = function () { now += 50; return {dark: page === 'GamePlaying' && !done.length, chains: []}; };
+        ts.tap = function (at) { done.push(now); };
+        ts.linkChains = ts.lookAhead = function () {};
+        try { ts.playRound(); } catch (e) {}
+        String(done[0])""")
+    assert 10000 < int(first) < 11000
+
+
+@pytest.mark.parametrize('button, planned', [('yellow', True), ('blue', False)])
+def test_a_dark_page_after_the_round_is_no_frozen_board(tmp_path, monkeypatch, button, planned):
+    # It took the dark page of the events for the start of the next skill, again and again.
+    host = make_host(tmp_path, FakeDevice())
+    monkeypatch.setattr('src.game.host.buttons.pause', lambda frame: button)
+    monkeypatch.setattr('src.game.host.find_circles', lambda image: GRID)
+    host.new_round(5)
+    host._frame, host._frame_until = np.zeros((1920, 1080, 3), np.uint8), time.monotonic() + 9
+    chains = json.loads(host.plan_frozen(0, 465, 1080, 1080, 12, 400))
+    assert [len(chain) for chain in chains or []] == ([12, 12] if planned else [])
+
+
+@pytest.mark.parametrize('skills', [0, 3])
+def test_cinderella_goes_on_with_the_next_skill_only_during_the_round(tmp_path, skills):
+    count = make_host(tmp_path, FakeDevice()).run(f'''
+        playBetter(true);
+        ts = new Tsum(true, false, Logs);
+        playBetter.use('cinderella');
+        ts.isRunning = true;
+        var now = 5000, over = 0, frozen = 0, own = playBetter.tsums.cinderella;
+        Date.now = function () {{ return now; }};
+        sleep = function (ms) {{ now += ms; }};
+        tap = function () {{}};
+        __planFrozen = function () {{ return frozen++ < {skills} ? '[[[0.1,0.9],[0.2,0.9],[0.3,0.9]]]' : 'null'; }};
+        __tilt = function () {{}};
+        ts.skillReady = function () {{ return false; }};
+        ts.tap = function () {{}};
+        ts.sleep = function (ms) {{ now += Math.max(ms, 1); }};
+        ts.linkAll = function () {{ now += 240; }};
+        ts.scanBoardQuick = function () {{
+            now += 170;
+            this.gameBubbles = [];
+            var board = [];
+            board.chains = [];
+            board.dark = false;
+            board.still = !!this.mashed;
+            return board;
+        }};
+        own.roundStart.call(ts);
+        own.skill.call(ts, {{}}, now);
+        frozen + ' ' + (now < 200000);
+    ''')
+    assert count == f'{skills + 1} true'
+
+
+GRID = np.array([[40 + 53 * column, 60 + 55 * row] for row in range(6) for column in range(7)], float)
+
+
+def test_during_a_skill_that_links_all_tsums_the_lowest_are_linked():
+    # New Tsums fall in from above, only the lowest ones lie still.
+    chains = plan_any(GRID, 90, 12)
+    assert [len(chain) for chain in chains] == [12, 12] and len(set(sum(chains, []))) == 24
+    assert GRID[sum(chains, []), 1].min() >= 60 + 55 * 2  # none of the two rows at the top
+    assert GRID[chains[0], 1].mean() < GRID[chains[1], 1].mean()  # the upper one first, the lower stays in place
+    for chain in chains:
+        assert np.hypot(*np.diff(GRID[chain], axis=0).T).max() < 90
+
+
+def test_a_tsum_that_was_just_linked_is_not_linked_again_while_it_disappears(tmp_path):
+    host, nobody = make_host(tmp_path, FakeDevice()), np.zeros(len(GRID), bool)
+    first = sum(host._chains_of_all(GRID, 90, 12, nobody), [])
+    again = sum(host._chains_of_all(GRID, 90, 12, nobody), [])
+    assert len(first) == 24 and len(again) >= 8 and not set(first) & set(again)
+
+
+def test_no_short_chain_right_after_a_long_one(tmp_path):
+    # It leaves no time bubble, and makes the Tsums above it fall.
+    host, nobody = make_host(tmp_path, FakeDevice()), np.zeros(5, bool)
+    few = GRID[-5:]
+    host._linked = time.monotonic()
+    assert host._chains_of_all(few, 90, 12, nobody) == []
+    host._linked -= 5
+    assert [len(chain) for chain in host._chains_of_all(few, 90, 12, nobody)] == [5]
+
+
+def test_the_next_picture_can_be_taken_while_the_finger_still_moves(monkeypatch):
+    device, taken = Device(SimpleNamespace()), []
+    monkeypatch.setattr(device, '_look', lambda: taken.append(time.monotonic()) or len(taken))
+    device.look_soon(0.05)
+    assert not taken  # it doesn't hold up the finger
+    assert device.screenshot() == 1 and len(taken) == 1  # waits for the early one instead of taking another
+    assert device.screenshot() == 2
+    device.look_soon(0)
+    time.sleep(0.05)
+    now = time.monotonic()
+    monkeypatch.setattr('src.game.device.time.monotonic', lambda: now + 5)
+    assert device.screenshot() == 4  # too old by now
+
+
+def test_one_kind_is_saved_for_a_long_chain():
+    """A row of 12 of one kind, a row of 5 and a row of 4 below."""
+    points = np.array([(30 * i, y) for y, n in ((100, 12), (200, 5), (300, 4)) for i in range(n)], float)
+    kinds = np.repeat([0, 1, 2], (12, 5, 4))
+    chosen = lambda **more: [set(kinds[c]) for c in plan_chains(points, kinds, 40, **more)]
+    assert chosen(save=18) == [{1}, {2}]  # not yet: only the others
+    assert chosen(save=11) == [{0}] and len(plan_chains(points, kinds, 40, save=11, most=12)[0]) == 12
+    assert chosen(save=3, mine=2, save_mine=True) == [{2}]
+    assert (with_saved(np.repeat([0, 1, 2], (8, 26, 5)), 0) == 0).sum() == 34 and (with_saved(np.repeat([0, 1], (20, 9)), 0) == 0).sum() == 20
+    assert len(plan_chains(points, kinds, 40, save=9, most=10)[0]) == 10  # a longer one makes another bubble
+    assert chosen(save=18, mine=0) == [{0}, {2}] or chosen(save=18, mine=0) == [{2}, {0}]  # the own ones fill the skill
+    assert plan_chains(points[:0], kinds[:0], 40, save=18) == []
+
+
+def test_a_long_chain_has_a_clear_way():
+    """The finger also links what it passes: 26 instead of 32, a whole group could not be reached any more."""
+    points = np.array([(100, 100), (140, 108), (180, 100), (140, 160)], float)
+    kinds = np.zeros(4, int)
+    chain = plan_chains(points, kinds, 90, save=3, most=4)[0]
+    steps = {frozenset(pair) for pair in zip(chain, chain[1:])}
+    assert len(chain) == 4 and frozenset((0, 2)) not in steps
+    # From 0 along a row and back: whatever comes first, it finds the way through all of them.
+    points = np.array([(50 * x, 50 * y) for y in range(4) for x in range(7)], float)
+    near = in_sight(points, neighbours(points, 60))
+    path = longer_chain(near, [0, 7, 8, 1], set(range(28)), seconds=1)
+    assert path[0] == 0 and sorted(path) == list(range(28)) and all(b in near[a] for a, b in zip(path, path[1:]))
+
+
+def test_chains_for_a_mission_are_counted(tmp_path):
+    """What is missing is added while the finger is held. The skill waits until the chain is linked, or for too long."""
+    host = make_host(tmp_path)
+    lengths, linked, asked = [5, 5, 18, 18], [9, 17], []
+    host.plan_chains = lambda *args: asked.append(args[10:13]) or json.dumps(
+        {'dark': False, 'red': False, 'still': True, 'mine': 0, 'tsums': [[.1 + .03 * i, .5, 1] for i in range(20)],
+         'chains': [list(range(lengths[len(asked) - 1]))]})
+    host.check_chain = lambda *args: json.dumps(
+        {'linked': linked.pop(0), 'back': [], 'path': [[.5, .5]] * 9, 'red': False, 'bubbles': []})
+    host.find_bubbles = lambda *args: '[]'
+    host.seconds_left = lambda: 40
+    first, waited, long, after = json.loads(host.run("""
+        ts = new Tsum(true, false, Logs);
+        start = function () {};
+        var skill = 0, held = [], now = 100000;
+        Date.now = function () { return now; };
+        ts.tap = function (button) { if (button === Button.gameSkill1) skill++; };
+        ts.holdTsums = function (path, begin) { held.push(path.length); return {x: 1, y: 1}; };
+        ts.sleep = function () {};
+        ts.skillType = 'burst'; ts.skillAutoTap = true; ts.skillAutoTapInterval = 0;
+        playBetter(true);
+        playBetter.aim([{least: 17, most: 18, times: 1, hold: 12000}, {short: 4}]);
+        now += 2000;
+        function look(later) {
+          skill = 0; held = []; now += later;
+          var board = ts.scanBoardQuick();
+          ts.linkChains(board.chains, board);
+          return [skill > 0, held];
+        }
+        JSON.stringify([look(0), look(13000), look(3000), look(100)])"""))
+    assert first == [False, [5]]  # another chain, the skill would clear the saved ones
+    assert waited == [True, [5]]  # long enough
+    assert long == [True, [18, 9]]  # 9 of 18 are linked, then the 9 that are missing
+    assert after[1] == [18]  # that was the one, this is as usual
+    assert asked == [(17, 18, 0)] * 3 + [(0, 0, 4)]
+
+
+def test_a_very_long_chain_is_not_lost_at_the_end_of_the_round(tmp_path):
+    """28 of 30 were saved, and the skill cleared them 5 seconds before the end."""
+    host = make_host(tmp_path)
+    host.new_round(5)
+    goals, mixed = json.loads(host.run("""
+        var seconds = 40, tilts = [], taps = 0;
+        __secondsLeft = function () { return seconds; };
+        __tilt = function (way) { tilts.push(way); return true; };
+        playBetter(true);
+        playBetter.aim([{least: 28, want: 30, most: 32, times: 2, hold: 90000}]);
+        var goals = [playBetter.goal()], ts = {tap: function () { taps++; }, sleep: function () {}};
+        seconds = 15;
+        goals.push(playBetter.goal());
+        seconds = 7;
+        goals.push(Object.assign({}, playBetter.goal()));
+        playBetter.goal().last.over = true;  // linked
+        goals.push(playBetter.goal());
+        delete goals[2].last;
+        [0, 1, 2, 3].forEach(function (turn) { playBetter.mix.call(ts, turn); });
+        JSON.stringify([goals, [taps, tilts]])"""))
+    assert goals[0]['least'] == 32 and goals[0]['want'] == 30 and goals[1]['least'] == 28 and goals[3] == {}
+    assert goals[2] == {'least': 12, 'want': 30, 'most': 32, 'hold': 90000}
+    assert mixed == [4, ['left', 'down', 'right', 'down']]  # the fan alone leaves the lowest ones where they are
+
+
+def test_a_saved_chain_is_linked_when_it_stands_still(tmp_path):
+    """Exactly that many: the Tsums that still fall would cut it."""
+    host = make_host(tmp_path)
+    row = np.array([(30 * i + 20, 200) for i in range(12)], float)
+    moves = [40, 20, 0, 0, 0]
+    looks = []
+    host._board = type('Falling', (), {'dark': False, 'red': False, 'pale': False, 'giants': np.zeros((0, 2)), 'which': lambda self, icon, sure=True: -1})()
+    host._board.read = lambda image, **more: looks.append(1) or (row - [0, moves[min(len(looks), 5) - 1]], np.zeros(12, int))
+    host.frame = lambda: np.zeros((1920, 1080, 3), np.uint8)
+    read = json.loads(host.plan_chains(0, 465, 1080, 1080, save=9, save_most=11))
+    assert len(looks) == 4 and len(read['chains'][0]) == 11
+    assert len(host._path) == 11 and len(host._own) == 12  # what check_chain goes on with
+    assert read['tsums'][0][1] == 0.5  # where they are now
+    looks.clear()
+    host.plan_chains(0, 465, 1080, 1080)
+    assert len(looks) == 1
+
+
+def test_skipped_tsums_are_not_counted(tmp_path):
+    """The finger went over 30 and more, the game says 28: it skipped some. They had counted as linked."""
+    before, held = (cv2.resize(cv2.imread(str(SCREENS / f'saved_chain_28{name}.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+                    for name in ('_before', ''))
+    points = np.array(find_circles(before))
+    assert with_coin(held, points).sum() == 25 and not with_coin(before, points).any()  # and the first three
+    host = make_host(tmp_path)
+    host.frame = lambda: cv2.copyMakeBorder(cv2.resize(held, (1080, 1080)), 465, 375, 0, 0, cv2.BORDER_CONSTANT)
+    host._free = lambda image, done, before: before
+    at = lambda *places: [int(np.hypot(*(points - [x / 1.8, y / 1.8]).T).argmin()) for x, y in places]
+    chain = at((48, 73), (59, 217), (131, 235), (229, 271), (232, 343), (329, 280), (412, 333), (514, 315), (603, 276), (654, 343),
+               (664, 459), (621, 541), (564, 631), (534, 491), (585, 426), (469, 398), (451, 487), (333, 513), (322, 387),
+               (250, 441), (271, 560), (329, 657), (228, 657), (190, 549), (131, 635), (73, 523), (138, 480), (45, 419))
+    skipped = at((379, 588), (55, 599))
+    host._exact = True
+    host._own, host._path, host._failed = points, chain[:21] + skipped[:1] + chain[21:25] + skipped[1:] + chain[25:], []
+    assert json.loads(host.check_chain(0, 465, 1080, 1080))['linked'] == 28
+    assert len(new_coins(held, new_coins(before))) == 25 and len(new_coins(before, new_coins(before))) <= 1
+    part = chain[:21] + skipped + chain[21:]
+    host._own, host._path, host._failed = points[part], list(range(23)), []
+    host._own, host._kept = host._own[:23], 0  # as if the finger had just passed the first one that was skipped
+    check = json.loads(host.check_chain(0, 465, 1080, 1080, 22))
+    assert check['linked'] == 21 and check['path']  # it's still near: now it's linked
+
+
+def test_ice_is_left_alone():
+    """Elsa's ice counts as one chain when it's tapped. A chain that touches it would break it too early."""
+    image = cv2.resize(cv2.imread(str(SCREENS / 'ice.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+    points = np.array(find_circles(image))
+    frozen = in_ice(image, points)
+    at = lambda x, y: int(np.hypot(*(points - [x / 1.6, y / 1.6]).T).argmin())
+    assert all(frozen[at(*place)] for place in ((52, 385), (78, 472), (171, 360), (417, 446), (526, 478), (334, 580)))
+    assert not any(frozen[at(*place)] for place in ((152, 88), (225, 289), (382, 260), (475, 312), (299, 510), (414, 561), (603, 107)))
+    image = cv2.resize(cv2.imread(str(SCREENS / 'ice_white.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+    points = np.array(find_circles(image))
+    frozen = in_ice(image, points)
+    assert not frozen[points[:, 1] < 170].any() and frozen[points[:, 1] > 200].mean() > 0.8  # white Tsums above it
+    points = np.array([(40, 100), (90, 100), (140, 100), (190, 100), (280, 100), (330, 100), (235, 105), (235, 150), (380, 380)], float)
+    frozen = np.array([False] * 6 + [True] * 3)
+    chains, ice = around_ice(points, frozen, np.zeros(9, int), 90, lambda free, kinds: [list(range(len(free)))])
+    assert chains == [[0, 1, 2, 3]] and ice['count'] == 2 and 100 < ice['y'] * 400 < 155
+    assert around_ice(points[:6], frozen[:6], np.zeros(6, int), 90, lambda *a: [[0, 1, 2]]) == ([[0, 1, 2]], None)
+
+
+def test_elsa_collects_ice_for_a_long_chain(tmp_path):
+    host = make_host(tmp_path, FakeDevice())
+    result = json.loads(host.run("""
+        playBetter(true);
+        playBetter.use('elsa');
+        ts = new Tsum(true, false, Logs);
+        var left = 40, ice = null, taps = 0, log = function () {};
+        __secondsLeft = function () { return left; };
+        __findBubbles = function () { return '[]'; };
+        __planChains = function () { return JSON.stringify({tsums: [], chains: [], ice: ice}); };
+        ts.isRunning = true;
+        ts.sleep = function () {};
+        ts.tap = function () { taps++; };
+        function look(count, seconds) {
+          ice = count && {count: count, x: 0.5, y: 0.5};
+          left = seconds;
+          taps = 0;
+          playBetter.tsums.elsa.look.call(ts, ts.scanBoardQuick());
+          return taps;
+        }
+        var usual = [look(0, 40), look(20, 40)];
+        playBetter.aim([{least: 37, want: 40, most: 42, times: 2, hold: 90000}]);
+        JSON.stringify([usual, [look(0, 40), look(20, 40), look(41, 40)], [look(20, 20), look(20, 4)]])"""))
+    assert result == [[0, 1], [0, 0, 1], [0, 1]]  # near the end better 20 than none
+
+
+def test_eeyore_saves_his_own_and_uses_the_skill_last(tmp_path):
+    host = make_host(tmp_path, FakeDevice())
+    result = json.loads(host.run("""
+        playBetter(true);
+        playBetter.use('eeyore');
+        ts = new Tsum(true, false, Logs);
+        var own = 10, taps = 0, asked = [], log = function () {};
+        __secondsLeft = function () { return 40; };
+        __findBubbles = function () { return '[]'; };
+        __planChains = function () {
+          asked.push([arguments[10], arguments[14]]);
+          var tsums = [];
+          for (var i = 0; i < 40; i++) tsums.push([0.5, 0.5, i < own ? 1 : 2]);
+          return JSON.stringify({tsums: tsums, chains: [], mine: 1});
+        };
+        ts.isRunning = true;
+        ts.sleep = function () {};
+        ts.tap = function () { taps++; };
+        playBetter.aim([{least: 30, want: 32, most: 34, times: 2, hold: 90000}]);
+        function look(count, ready) {
+          own = count;
+          taps = 0;
+          var again = ts.changeOthers(ts.scanBoardQuick(), ready, 0);
+          return [asked[asked.length - 1], !!again, taps];
+        }
+        JSON.stringify([look(10, false), look(5, true), look(20, true), look(26, true), look(34, false)])"""))
+    saving = [33, True]
+    assert result == [[[0, False], False, 0], [[0, False], True, 0],  # fills the skill
+                      [saving, False, 0], [saving, True, 1], [saving, False, 0]]
+
+
+def test_king_candy_swipes_while_sweets_fall(tmp_path):
+    host = make_host(tmp_path, FakeDevice())
+    result = json.loads(host.run("""
+        playBetter(true);
+        playBetter.use('kingcandy');
+        ts = new Tsum(true, false, Logs);
+        var now = 0, first = 0, down = 0, up = 0, rows = {}, sides = {}, log = function () {};
+        Date.now = function () { return now; };
+        ts.isRunning = true;
+        ts.sleep = function (ms) { now += ms; };
+        ts.screenshot = function () { now += 60; return 0; };
+        releaseImage = function () {};
+        ts.getColor = function () {  // the board, then red while he is shown, then white
+          return now < 500 ? {r: 120, g: 120, b: 140} : now < 1900 ? {r: 248, g: 145, b: 165}
+            : now < 4600 ? {r: 253, g: 252, b: 240} : {r: 120, g: 120, b: 140};
+        };
+        tapDown = function () { down++; first = now; };
+        tapUp = function () { up++; };
+        glide = function (x, y, x2, y2, time) { now += time; rows[y2] = sides[x2] = 1; };
+        var skill = playBetter.tsums.kingcandy.skill, times = [];
+        skill.call(ts, {});
+        times = [first, now];
+        now = 10000;  // it was something else
+        skill.call(ts, {});
+        JSON.stringify([down, up, Object.keys(rows).length, Object.keys(sides).length].concat(times))"""))
+    assert result[:4] == [1, 1, 1, 2]
+    assert 1900 <= result[4] < 2100 and 4600 <= result[5] < 5100
+
+
+def test_the_prince_and_snow_white_are_one_kind():
+    image = cv2.resize(cv2.imread(str(SCREENS / 'snow_whites.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+    points, kinds = Board(4).read(image, glow='prince')
+    assert 30 <= (kinds == GLOWING).sum() <= 37
+    assert len(plan_chains(points, kinds, 90, mine=GLOWING, save=30, most=40, save_mine=True)[0]) >= 30
+
+
+def test_tsums_that_flash_are_not_taken_for_others():
+    board = Board(4)
+    images = [cv2.resize(cv2.imread(str(SCREENS / f'snow_whites_{name}.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+              for name in ('before', 'pale')]
+    board.read(images[1], glow='prince')
+    assert not board.pale  # nothing is known of them yet, they could be others
+    assert (board.read(images[0], glow='prince')[1] == GLOWING).sum() >= 37 and not board.pale
+    board.read(images[1], glow='prince')
+    assert board.pale
+
+
+def test_tsums_that_were_missed_are_still_there():
+    before = np.array([[50.0 * x, 50.0 * y] for x in range(1, 6) for y in range(1, 5)])
+    points, kinds = not_missed(before[:-2] + 2, np.zeros(18, int), before, 7)
+    assert len(points) == 20 and (kinds == 7).sum() == 2
+    moved = before[:-2] + 12
+    assert len(not_missed(moved, np.zeros(18, int), before, 7)[0]) == 18
+
+
+def test_a_chain_that_began_later_than_planned(tmp_path):
+    """The game missed the first three. They counted as linked, and the chain of 27 ended at 13 in a corner."""
+    before, held = (cv2.resize(cv2.imread(str(SCREENS / f'saved_chain_late{name}.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+                    for name in ('_before', ''))
+    points = np.array(find_circles(before))
+    at = lambda *places: [int(np.hypot(*(points - [x / 2, y / 2]).T).argmin()) for x, y in places]
+    path = at((155, 673), (258, 735), (370, 722), (470, 715), (538, 662), (630, 610), (698, 657), (730, 554), (645, 490), (722, 433),
+              (710, 350), (725, 226), (730, 65))
+    host = make_host(tmp_path)
+    host._own, host._path, host._exact = points, path, True
+    on = host._which_linked(held, path)
+    assert not on[path[:3]].any() and on[path[3:11]].all()
+    assert on.sum() == 11 or on.sum() == 10  # the one under the finger only shows its coin now and then
+
+
+def test_it_waits_until_the_game_shows_the_links(tmp_path):
+    """8 were linked, but 6 were shown at first. The plan went on from the sixth, into a corner."""
+    host = make_host(tmp_path)
+    host.frame = lambda: np.zeros((1920, 1080, 3), np.uint8)
+    host._own, host._path, host._failed, host._exact = np.array([(30 * i + 20, 200) for i in range(12)], float), list(range(12)), [], True
+    host._free = lambda image, done, before: before
+    shown = [6, 7, 8, 8]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr('src.game.host.linked', lambda image, points: np.zeros(12, bool))
+        patch.setattr('src.game.host.with_coin', lambda image, points: np.arange(12) < shown.pop(0))
+        check = json.loads(host.check_chain(0, 465, 1080, 1080, 8))
+    assert check['linked'] == 8 and len(check['path']) == 4 and shown == [8]
+
+
+def test_the_plan_of_a_long_chain_is_kept(tmp_path):
+    """Linked in parts, a new plan after each of them was sometimes worse: 29 of 30, with free Tsums in reach."""
+    host = make_host(tmp_path)
+    host.frame = lambda: np.zeros((1920, 1080, 3), np.uint8)
+    points = np.array([(x * 50 + 30, y * 50 + 30) for y in range(6) for x in (range(7) if y % 2 == 0 else range(6, -1, -1))], float)
+    noise = np.random.default_rng(1).uniform(-4, 4, points.shape)
+    on = np.arange(42) < 10
+    host._own, host._path, host._failed, host._exact = points, list(range(42)), [], True
+    host._free = lambda image, done, before: before[::-1] + noise[:len(before)]  # seen again in another order
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr('src.game.host.linked', lambda image, points: on.copy())
+        patch.setattr('src.game.host.with_coin', lambda image, points: on.copy())
+        patch.setattr('src.game.host.longest_chain', lambda near, left, *args, starts, **more: [starts[0], max(left)])
+        patch.setattr('src.game.host.longer_chain', lambda near, path, nodes, **more: path)
+        check = json.loads(host.check_chain(0, 465, 1080, 1080, 10))
+    assert check['linked'] == 10 and not check['back'] and len(check['path']) == 32
+    assert np.abs(np.array(check['path']) * 400 - points[10:]).max() < 5
+
+
+def test_links_of_blue_tsums_are_counted(tmp_path):
+    """30 Genies were planned, the game says 15: the link to the next one failed. Genie is as blue as the ring around
+    linked Tsums, so all 30 seemed to be linked, and the finger let go."""
+    before, held = (cv2.resize(cv2.imread(str(SCREENS / f'saved_chain_blue_{name}.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+                    for name in ('before', 'held'))
+    host = make_host(tmp_path)
+    screen = lambda board: cv2.copyMakeBorder(cv2.resize(board, (1080, 1080)), 465, 375, 0, 0, cv2.BORDER_CONSTANT)
+    host.frame = lambda: screen(before)
+    host.new_round(4)
+    host._frame = None
+    read = json.loads(host.plan_chains(0, 465, 1080, 1080, save=26, save_most=30))
+    assert len(read['chains'][0]) >= 26 and host._blue
+    points = host._own
+    coins = np.flatnonzero(with_coin(held, points))
+    assert len(coins) == 12
+    first = [int(np.hypot(*(points - place).T).argmin()) for place in ((25, 120), (55, 163), (25, 208))]
+    rest = [i for i in range(len(points)) if i not in first and i not in coins]
+    host._path = first + coins.tolist() + rest
+    host.frame = lambda: screen(held)
+    check = json.loads(host.check_chain(0, 465, 1080, 1080))
+    assert check['linked'] == 15 and check['path']  # and it goes on
+
+
+def test_links_of_a_held_chain_are_counted(tmp_path):
+    """A real chain: the game says 18. All but the first three show a coin."""
+    before, held = (cv2.resize(cv2.imread(str(SCREENS / f'saved_chain_{name}.jpg')), (400, 400), interpolation=cv2.INTER_AREA)
+                    for name in ('before', 'held'))
+    points = np.array(find_circles(before))
+    assert not with_coin(before, points).any() and with_coin(held, points).sum() == 15
+    host = make_host(tmp_path)
+    host.frame = lambda: cv2.copyMakeBorder(cv2.resize(held, (1080, 1080)), 465, 375, 0, 0, cv2.BORDER_CONSTANT)
+    on = np.flatnonzero(with_coin(held, points))
+    host._own, host._path, host._failed, host._exact = points, on.tolist(), [], True
+    host._free = lambda image, done, before: before
+    assert json.loads(host.check_chain(0, 465, 1080, 1080))['linked'] == 15

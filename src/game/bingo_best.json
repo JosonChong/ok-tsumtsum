@@ -1,0 +1,20 @@
+[
+  ["King Candy", {"bombs": 140, "score": 40770000, "tsums": 3000}],
+  ["Queen", {"bombs": 100}],
+  ["Riddle Rosehearts", {"bombs": 110}],
+  ["Winter Aurora", {"bombs": 90}],
+  ["Aurora", {"bombs": 60}],
+  ["Agent P", {"combo": 300}],
+  ["Elsa & Olaf", {"score": 51690000}],
+  ["Iago", {"score": 20980000, "tsums": 1300}],
+  ["Mushu", {"tsums": 1150}],
+  ["Captain Hook", {"tsums": 1150}],
+  ["Ember", {"tsums": 1700}],
+  ["Hank", {"tsums": 1400}],
+  ["Jedi Luke", {"tsums": 5000, "score_bombs": 7}],
+  ["Masquerade Dress Malleus", {"score": 40180000}],
+  ["Bellwether", {"score": 22890000}],
+  ["Cave of Wonders", {"score": 17740000}],
+  ["Maleficent", {"tsums": 1980}],
+  ["Storm Trooper", {"changes": true}]
+]

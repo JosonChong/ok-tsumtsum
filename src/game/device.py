@@ -207,8 +207,29 @@ class Device:
         self._gzip = True
         self._recorder = None
         self._recording = True  # until it turns out that it doesn't work here
+        self._early = None
+
+    def look_soon(self, seconds):
+        """Takes the next screenshot() in so many seconds, while the finger still moves."""
+        early = {}
+
+        def look():
+            time.sleep(max(seconds, 0))
+            early['when'] = time.monotonic()
+            early['picture'] = self._look()
+        early['thread'] = threading.Thread(target=look, name='early look', daemon=True)
+        self._early = early
+        early['thread'].start()
 
     def screenshot(self):
+        early, self._early = self._early, None
+        if early:
+            early['thread'].join()  # also because two can't look at the same time
+            if 'picture' in early and time.monotonic() - early['when'] < 1:
+                return early['picture']
+        return self._look()
+
+    def _look(self):
         if self._recording and self._recorder is not None:
             try:
                 picture = self._recorder.picture(self.FRAME)
