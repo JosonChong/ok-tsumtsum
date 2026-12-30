@@ -163,7 +163,7 @@ class Rounds:
         """The script sees this page of the game. Returns the last round once it is complete."""
         if frame is None:
             return
-        if name in ('StartPage', 'FriendPage'):
+        if name in ('StartPage', 'FriendPage', 'ProfilePage'):
             return self.save()
 
     def items(self, frame):

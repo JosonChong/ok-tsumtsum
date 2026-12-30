@@ -461,7 +461,7 @@ class Played:
     def __init__(self, missions):
         self.book = SimpleNamespace(missions={'25': missions, '34': []}, levels={}, scripts=dict, best=dict, cards=[
             {'number': n, 'stars': 4, 'reward': 'skill_ticket'} for n in (25, 34)])
-        self.did = []
+        self.did, self.own = [], None
 
     def look(self):
         return screen('card2')
@@ -476,6 +476,7 @@ class Played:
 
     def set_tsum(self, mission, name):
         self.did.append(name)
+        self.own = name
 
     def close(self):
         pass
@@ -488,6 +489,26 @@ class Played:
         done = next(m for m in missions if m['number'] == played[0])
         missions.remove(done)
         return [done], []
+
+
+@pytest.mark.parametrize('level, gained, did', [(50, 5, ['a']), (50, 0, ['a', 'a']), (7, 5, ['a', 'a'])])
+def test_the_own_tsum_is_not_set_again(monkeypatch, level, gained, did):
+    """Only if it can still get stronger, or if a round didn't count: then it may be another one."""
+    reader = Played([{**mission(1, ['a'], 'coins', 1000, 'total'), 'short': 'x'}])
+    reader.book.levels = {'a': level}
+
+    def results(number, name, played):
+        one = reader.book.missions['25'][0]
+        one.setdefault('tries', {}).setdefault(name, []).append(gained)
+        return [], [one]
+
+    reader.results = results
+    monkeypatch.setattr(GameTask.GameTask, 'run_script', lambda *args, **kwargs: None)
+    task = BingoTask.BingoTask(executor=SimpleNamespace(scene=None, locale='en_US'), app=None)
+    task.config, task.log_info, task.reader = dict(task.default_config), lambda message: None, reader
+    for _ in range(2):
+        task.play_round(None, {}, 25)
+    assert reader.did == did
 
 
 @pytest.mark.parametrize('settings, did, rounds', [

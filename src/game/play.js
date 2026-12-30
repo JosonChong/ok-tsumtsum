@@ -10,8 +10,10 @@ var playBetter;
   var tsum = null, own = '', forced = '', looking = false;  // the script of the own Tsum, and the Skill Type setting
   var LONG = 7;  // like board.py
   var fresh = false, resumed = false;  // nothing done yet; playing a round that was already running
+  var atHome = false;  // started from the home page, in a game that has been running for a while
   var ENDS = 4;  // seconds left when the last bubbles are popped
   var RESULTS = 30000;  // ms after a round in which unknown screens are its bonus and results, 9 to 24 s
+  var ITEM = 250;  // ms after a tap on an item, it takes less until it looks chosen
   var SETTLE = 200;  // ms after linking, for Tsums to start falling
   var MASHED = 4000;  // ms after a tap on the skill button; the animation is bright first, then dark
   var LOOK = 130;  // ms between two looks that are compared: pictures come faster than Tsums move
@@ -103,6 +105,8 @@ var playBetter;
     playBetter(settings.betterPlay);
     unlock = !!settings.unlockWhenSeen;
     fresh = !!settings.autoPlayGame;
+    atHome = !!settings.atHome;
+    if (atHome) startAtOnce();
     playBetter.aim(settings.aims || []);
     own = settings.skillType;
     forced = settings.playStyle || (settings.overrideSkillType ? 'any' : '');
@@ -111,6 +115,20 @@ var playBetter;
     settings.skillLevel = __skillLevel(name) || settings.skillLevel;
     return upstreamStart(settings);
   };
+
+  // The original waits some 4 seconds before it looks at anything, and longer on each page until the first round.
+  function startAtOnce() {
+    var wait = sleep, waitFor = Tsum.prototype.sleep, begin = TaskController.prototype.start;
+    sleep = Tsum.prototype.sleep = function () {};
+    TaskController.prototype.start = function () {
+      sleep = wait;
+      Tsum.prototype.sleep = waitFor;
+      TaskController.prototype.start = begin;
+      ts.isStartupPhase = false;
+      this.interval = 50;
+      return begin.call(this);
+    };
+  }
 
   // Linking and bubbles are the same for all Tsums. What is special about one is in its own script, see
   // the folder tsums. All parts are optional and get the Tsum object of the upstream script as `this`:
@@ -206,7 +224,7 @@ var playBetter;
     var page = upstreamFind.call(this, times, timeout);
     if (page && stays(page.name)) page = null;
     __page(page ? page.name : '');
-    if (looking && page && page.name === 'FriendPage') {
+    if (looking && page && (page.name === 'FriendPage' || atHome && page.name === 'ProfilePage')) {
       var name = __whichTsum(own);
       if (name) {
         looking = false;
@@ -219,7 +237,13 @@ var playBetter;
 
   var upstreamItems = Tsum.prototype.checkGameItem;
   Tsum.prototype.checkGameItem = function () {
-    upstreamItems.call(this);
+    var wait = this.sleep;
+    if (on) this.sleep = function () { wait.call(this, ITEM); };
+    try {
+      upstreamItems.call(this);
+    } finally {
+      this.sleep = wait;
+    }
     __itemsChosen();
   };
 
@@ -272,7 +296,9 @@ var playBetter;
         this.lastVisitedPages.gameFriend = true;
         this.tap(found.next);
         this.leave(page, 3000);
-      } else if (page === 'ProfilePage' && Date.now() < counting) {
+      } else if (page === 'ProfilePage' && atHome && looking && times < 4) {
+        this.sleep(200);  // its button isn't still yet: which Tsum is it?
+      } else if (page === 'ProfilePage' && (atHome || Date.now() < counting)) {
         // The home tab, which comes after the results. It has the same play button as the ranking.
         this.tap(Page.FriendPage.next);
         this.leave(page, 1200);  // the button can be there before it works: then again

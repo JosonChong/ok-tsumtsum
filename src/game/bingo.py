@@ -503,6 +503,15 @@ class Reader:
             last = part if right(frame) else None
             self.sleep(0.15)
 
+    def soon(self, right, seconds):
+        """Waits until the picture is right, moving or not. False if that doesn't happen."""
+        until = time.monotonic() + seconds
+        while not right(self.look()):
+            if time.monotonic() > until:
+                return False
+            self.sleep(0.05)
+        return True
+
     def open_cards(self):
         """From the home page, or from any page of the cards."""
         for _ in range(6):
@@ -512,13 +521,14 @@ class Reader:
                 break
             if not is_cards(frame):
                 self.place = None
-            if is_mission(frame):  # its box covers what is written above the card
+            if is_mission(frame) and not is_events(frame):  # its box covers what is written above the card
                 self.tap(CLOSE, 1.5)
                 continue
             if is_cards(frame):
                 return frame
             if not is_events(frame):  # home, or the page of an event
-                self.tap(CARDS, 2)
+                self.tap(CARDS, 0.3)
+                self.soon(lambda f: is_cards(f) or is_events(f), 3)
                 continue
             for _ in range(5):  # the bingo cards are on the last page of the list
                 if not has_arrow(frame, (1034, 902)):
@@ -731,21 +741,22 @@ class Reader:
 
     def set_tsum(self, mission, name):
         """Makes one that fits this mission the own Tsum. The card has to be shown."""
+        self.own = None  # until it is done
         for frame in self.pages(mission['cell']):
             place = next((place for place, face in faces(frame) if self.book.know(face) == name), None)
             if place:
                 break
         else:
             raise Lost('The chosen Tsum is not in the list.')
-        self.tap(place, 0.6)
-        if (frame := self.wait(is_tsums, seconds=2)) is None:  # the Tsum moves a little
-            frame = self.look()
-        if can_set(frame):  # otherwise it is the own one already
-            self.tap(SET, 1)
-            for _ in range(6):
-                if is_tsums(self.look()):
+        self.tap(place, 0.2)
+        if self.soon(can_set, 1.5):  # otherwise it is the own one already
+            self.tap(SET, 0.2)
+            self.soon(lambda f: not is_tsums(f), 1.5)
+            for _ in range(8):  # "it is set now"
+                if self.soon(is_tsums, 0):
                     break
-                self.tap((540, 880), 1)  # "it is set now"
+                self.tap((540, 880), 0.2)
+                self.soon(is_tsums, 0.7)
         self.leave_tsums()
         self.own = name
 
@@ -774,7 +785,7 @@ class Reader:
         self.tap(cell, 0.3)
         if self.wait(is_mission, MISSION, 3) is None:
             raise Lost('A mission does not open.')
-        self.tap(TSUMS, 1)
+        self.tap(TSUMS, 0.3)
         area = slice(960, 1430), slice(80, 1000)
         frame = self.wait(is_tsums, area)
         for arrow in (LIST_LEFT, LIST_RIGHT):  # it opens where the own Tsum is
@@ -788,7 +799,7 @@ class Reader:
                 frame = self.wait(is_tsums, area)
 
     def leave_tsums(self):
-        self.tap(BACK, 1)
+        self.tap(BACK, 0.3)
         if self.wait(lambda f: not is_tsums(f) and _yellow(f, 400, 1690), MISSION) is None:
             raise Lost('The list of Tsums does not close.')
 
@@ -801,4 +812,4 @@ class Reader:
         self.place = None
         frame = self.look()
         if _yellow(frame, 80, 1690) and _yellow(frame, 400, 1690):
-            self.tap(CLOSE, 1)
+            self.tap(CLOSE, 0.3)

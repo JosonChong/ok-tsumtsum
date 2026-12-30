@@ -7,6 +7,7 @@ from src.tasks.SingleTasks import HEARTS
 
 REWARD, HARDEST, ORDER, COUNT = 'Bingo Reward', 'Most Stars', 'Order Of Cards', 'Number Of Bingo Cards'
 PLAY, LIMIT, BUY = 'Play The Missions', 'Bingo Rounds', 'Items For Missions'
+MAX_LEVEL = 50
 REWARDS = {'Skill Ticket': 'skill_ticket', 'Premium Ticket': 'premium_ticket', 'Happiness Ticket': 'happiness_ticket',
            'A Tsum': 'tsum', 'All Rewards': 'all'}
 ORDERS = {'Easy Ones First': 'easy', 'Hard Ones First': 'hard', 'By Number': 'number'}
@@ -90,7 +91,8 @@ class BingoTask(GameTask):
         numbers = [m['number'] for m in missions]
         self.log_info(f'Playing for missions {numbers} of bingo card {number} with {name or "your own Tsum"}, '
                       f'level {book.levels.get(name, "?")}')
-        if name:
+        # Setting it once more takes 4 seconds, but shows whether its level is higher now.
+        if name and not (name == reader.own and book.levels.get(name) == MAX_LEVEL):
             fits = [m for m in [*missions, *book.missions[str(number)]] if name in m['tsums']]
             reader.set_tsum(fits[0], name) if fits else reader.borrow(number, name)
         reader.close()
@@ -100,7 +102,8 @@ class BingoTask(GameTask):
         if any(bingo.STYLES[m['goal']] == 'exact' for m in missions):
             # The others could change the number of coins.
             items = {item: item in ('bonusTime', 'bonus5to4') and self.config.get(BUY) for item in bingo.ALL_ITEMS}
-        wanted = {**values, **items, 'autoPlayGame': True, 'clearBubbles': True, 'aims': bingo.aims(missions, book.best().get(name))}
+        wanted = {**values, **items, 'autoPlayGame': True, 'atHome': True, 'clearBubbles': True,
+                  'aims': bingo.aims(missions, book.best().get(name))}
         try:
             super().run_script(device, wanted, rounds=1)
         except Played:
@@ -112,6 +115,8 @@ class BingoTask(GameTask):
             super().run_script(device, values, 'goHome')
             done, again = reader.results(number, name, numbers)
         self.log_info('Finished: ' + (', '.join(f"{m['number']} ({m['short']})" for m in done) or 'none'))
+        if not done and not any(m['tries'][name or 'own'][-1] > 0 for m in again):
+            reader.own = None  # nothing counted: is it still set?
         for m in again:
             self.log_info(f"{m['number']} ({m['short']}): {m['progress']:,} / {m['amount']:,}")
         return done

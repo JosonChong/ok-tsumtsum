@@ -124,6 +124,8 @@ class GameTask(BaseTask):
         limits = {name: self.setting('PlayTask', name) or 0 for name in (ROUNDS, MINUTES, COINS)}
 
         def limit(page, frame, rounds):
+            if page == 'ProfilePage' and 0 < wanted <= rounds:  # the home page, right after the results
+                raise Played()
             # Only where nothing is lost: a round that has begun is played to its end.
             if not values['autoPlayGame'] or page not in ('FriendPage', 'StartPage'):
                 return

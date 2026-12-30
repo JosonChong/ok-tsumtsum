@@ -1717,6 +1717,61 @@ def test_the_next_round_starts_from_the_home_tab_after_the_results(tmp_path):
     assert score == ['ScorePage', 1, 1] and home == ['ProfilePage', play['x'], play['y']]
 
 
+@pytest.mark.parametrize('at_home', [False, True])
+def test_a_bingo_round_starts_without_the_waits_for_a_starting_game(tmp_path, at_home):
+    done = json.loads(make_host(tmp_path, FakeDevice()).run('''
+        var done, waited = 0, clock = sleep = function (ms) { waited += ms; };
+        TaskController.prototype.loop = function () { done = [ts.isStartupPhase, waited]; };
+        start({jpVersion: true, betterPlay: true, autoPlayGame: true, atHome: %s, skillType: 'no_skill'});
+        waited = 0;
+        ts.isRunning = true;
+        ts.sleep(700);
+        JSON.stringify(done.concat(waited, sleep === clock));''' % json.dumps(at_home)))
+    assert done[0] is not at_home and (done[1] == 0) is at_home
+    assert done[2:] == [700, True]  # after that they wait as usual
+
+
+def test_a_bingo_round_goes_straight_from_home_once_the_own_tsum_is_known(tmp_path):
+    taps, looks, play = json.loads(make_host(tmp_path, FakeDevice('home_rey_jp.png')).run('''
+        var taps = [], looks = 0;
+        for (var name in Page) if (Page[name].name === 'FriendPage') Page[name].name = 'ProfilePage';
+        TaskController.prototype.loop = function () {};
+        start({jpVersion: true, betterPlay: true, autoPlayGame: true, atHome: true, skillType: 'no_skill'});
+        ts.isRunning = true;
+        ts.isAppOn = function () { return true; };
+        ts.sleep = function () {};
+        ts.leave = function () {};
+        __whichTsum = function () { return ++looks < 3 ? null : 'tsum1'; };  // the button still moves
+        ts.playRound = function () {};
+        ts.tap = function (place) { taps.push([place.x, place.y]); this.findPageObject = function () { return {name: 'GamePlaying'}; };
+                                    this.findPage = function () { return 'GamePlaying'; }; };
+        ts.taskPlayGameQuick();
+        JSON.stringify([taps, looks, Page.FriendPage.next]);'''))
+    assert looks == 3 and taps == [[play['x'], play['y']]]
+
+
+@pytest.mark.parametrize('page, rounds, over', [('ProfilePage', 1, True), ('ProfilePage', 0, False), ('ScorePage', 1, False)])
+def test_a_bingo_round_is_over_on_the_home_page(monkeypatch, page, rounds, over):
+    task = SingleTasks.PlayTask.__new__(SingleTasks.PlayTask)
+    monkeypatch.setattr(SingleTasks.PlayTask, 'setting', lambda self, _, name: 0)
+
+    class OnePage:
+        def __init__(self, *args, on_page, **kwargs):
+            self.on_page = on_page
+
+        def run(self, command):
+            self.on_page(page, None, rounds)
+            return 'went on'
+
+    monkeypatch.setattr('src.tasks.GameTask.Host', OnePage)
+    values = {'jpVersion': True, 'autoPlayGame': True, 'tsumMonitorUrl': ''}
+    if over:
+        with pytest.raises(GameTask.Played):
+            task.run_script(None, values, rounds=1)
+    else:
+        assert task.run_script(None, values, rounds=1) == 'went on'
+
+
 @pytest.mark.parametrize('started', [False, True])
 def test_cinderella_links_everything_once_her_animation_is_over(tmp_path, started):
     # Two looks before the board goes dark, if her skill was full already; then 3 dark ones, 4 seconds to link, and dark again.
