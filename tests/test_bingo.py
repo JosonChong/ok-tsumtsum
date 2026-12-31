@@ -491,6 +491,33 @@ class Played:
         return [done], []
 
 
+def test_a_red_card_is_not_the_list_of_tsums():
+    assert [bingo.is_tsums(screen(n)) for n in ('first', 'card2', 'card3', 'tsums1', 'tsums2', 'selected')] == [False] * 3 + [True] * 3
+
+
+@pytest.mark.parametrize('failures', [1, 2])
+def test_a_tsum_that_can_not_be_set_is_tried_again_from_the_home_page(monkeypatch, failures):
+    reader, calls = Played([{**mission(1, ['a'], 'coins'), 'short': 'x'}]), []
+    right, left = reader.set_tsum, [bingo.Lost('The list of Tsums does not close.')] * failures
+
+    def set_tsum(*args):
+        if left:
+            raise left.pop()
+        right(*args)
+
+    reader.set_tsum, reader.go_to = set_tsum, lambda number: calls.append(f'card {number}')
+    monkeypatch.setattr(GameTask.GameTask, 'run_script', lambda self, device, values, function='start', rounds=0: calls.append(function))
+    task = BingoTask.BingoTask(executor=SimpleNamespace(scene=None, locale='en_US'), app=None)
+    task.config, task.log_info, task.reader = dict(task.default_config), lambda message: None, reader
+    if failures > 1:
+        with pytest.raises(bingo.Lost):
+            task.play_round(None, {}, 25)
+        assert calls == ['goHome', 'card 25']
+    else:
+        assert len(task.play_round(None, {}, 25)) == 1 and reader.did == ['a']
+        assert calls == ['goHome', 'card 25', 'start']
+
+
 @pytest.mark.parametrize('level, gained, did', [(50, 5, ['a']), (50, 0, ['a', 'a']), (7, 5, ['a', 'a'])])
 def test_the_own_tsum_is_not_set_again(monkeypatch, level, gained, did):
     """Only if it can still get stronger, or if a round didn't count: then it may be another one."""

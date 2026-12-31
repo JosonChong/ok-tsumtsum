@@ -158,7 +158,7 @@ def is_mission(frame):
 def is_tsums(frame):
     """The page with only those Tsums that fit a mission: the title is on pink."""
     b, g, r = (int(v) for v in np.median(frame[862:874, 150:480], (0, 1)))
-    return r > 200 and g < 130 and b > 100
+    return r > 200 and g < 130 and b > g + 25  # a red card has as much green as blue there
 
 
 def faces(frame):
