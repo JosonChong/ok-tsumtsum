@@ -95,14 +95,19 @@ class BingoTask(GameTask):
         if name and not (name == reader.own and book.levels.get(name) == MAX_LEVEL):
             fits = [m for m in [*missions, *book.missions[str(number)]] if name in m['tsums']]
             choose = lambda: reader.set_tsum(fits[0], name) if fits else reader.borrow(number, name)
-            try:
-                choose()
-            except bingo.Lost as e:
-                self.log_info(f'{e} Trying again from the home page')
-                super().run_script(device, values, 'goHome')
-                reader.place = None  # it can be another card now
-                reader.go_to(number)
-                choose()
+            for again in (False, True):
+                try:
+                    choose()
+                    break
+                except bingo.Lost as e:
+                    if again and not isinstance(e, bingo.NotThere):
+                        raise
+                    self.log_info(f'{e} Trying again from the home page')
+                    super().run_script(device, values, 'goHome')
+                    reader.place = None  # it can be another card now
+                    reader.go_to(number)
+                    if isinstance(e, bingo.NotThere):
+                        return []  # nothing played, the next choice is another one
         reader.close()
         items = {bingo.ITEMS[m['goal']]: True for m in missions if m['goal'] in bingo.ITEMS and self.config.get(BUY)}
         if self.config.get(BUY) and any(m['scope'] == 'one_play' for m in missions):

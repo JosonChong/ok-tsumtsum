@@ -225,7 +225,6 @@
   "The app recognizes your Tsum on the home page when it starts a round.": ["開始一局時，App 會在主畫面辨識你的角色。", "开始一局时，应用会在主画面识别你的角色。", "プレイを始めるとき、ホーム画面でマイツムを見分けます。"],
   "The bingo cards do not turn.": ["賓果卡無法翻頁。", "宾果卡无法翻页。", "ビンゴカードが切り替わりません。"],
   "The chosen Tsum can no longer be set on another card.": ["無法再從其他卡片設定所選的 Tsum。", "无法再从其他卡片设定所选的 Tsum。", "選んだツムを他のカードでセットできなくなりました。"],
-  "The chosen Tsum is not in the list.": ["選定的 Tsum 不在列表中。", "选定的 Tsum 不在列表中。", "選んだツムが一覧にありません。"],
   "The emulator does not answer any more. Is it still running?": ["模擬器沒有回應。它還在執行嗎？", "模拟器没有响应。它还在运行吗？", "エミュレーターが応答しません。まだ動いていますか？"],
   "The list of Tsums does not close.": ["Tsum 列表關不掉。", "Tsum 列表关不掉。", "ツムの一覧が閉じません。"],
   "The list of Tsums does not open.": ["Tsum 列表打不開。", "Tsum 列表打不开。", "ツムの一覧が開きません。"],

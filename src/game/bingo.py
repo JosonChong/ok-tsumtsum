@@ -37,7 +37,7 @@ SET = 540, 1655  # makes the selected Tsum the own one
 LIST_RIGHT, LIST_LEFT = (1030, 1190), (48, 1190)
 SLOTS = [(188 + 235 * column, y) for y in (1075, 1330) for column in range(4)]
 HEAD = 100  # the upper part of the picture of a Tsum, the level is below
-SAME_TSUM = 13  # the same one differs by up to 11 from list to list, another costume by 15 or more
+SAME_TSUM = 11  # the same one differs by up to 10, also as the own one, another costume by 11.6 or more
 MANY = 12  # missions or cards in one question
 WEEK = 7 * 24 * 3600
 MOST_PAGES = 40  # of Tsums that fit a mission
@@ -171,13 +171,25 @@ def faces(frame):
     return found
 
 
+def _head(face):
+    """A head, a bit blurred, and where it isn't background."""
+    face = cv2.blur(face[:HEAD], (7, 7)).astype(np.int16)
+    ground = np.median(np.hstack([face[2:, 1:6], face[2:, -6:-1]]).reshape(-1, 3), 0)
+    inside = (np.abs(face - ground).max(2) > 45).astype(np.uint8)
+    return face, cv2.erode(inside, np.ones((3, 3), np.uint8)) > 0
+
+
 def same_face(one, other):
-    """How much two heads differ. The background is another color for the own Tsum, so only the middle counts."""
-    one, other = one[:HEAD], other[:HEAD]
-    small = cv2.blur(one, (7, 7))[18:-12, 26:-26].astype(np.int16)
-    big = cv2.blur(other, (7, 7))
-    return min(np.abs(big[18 + dy:88 + dy, 26 + dx:114 + dx].astype(np.int16) - small).max(2).mean()
-               for dx in (-2, 0, 2) for dy in (-2, 0, 2))
+    """How much two heads differ. The background is another color for the own Tsum, it doesn't count."""
+    (small, inside), (big, inside_big) = _head(one), _head(other)
+    small, inside = small[18:88, 26:114], inside[18:88, 26:114]
+    far = []
+    for dx in (-2, 0, 2):
+        for dy in (-2, 0, 2):
+            part = slice(18 + dy, 88 + dy), slice(26 + dx, 114 + dx)
+            differs, both = np.abs(big[part] - small).max(2), inside & inside_big[part]
+            far.append((differs[both] if both.mean() > 0.35 else differs).mean())
+    return min(far)
 
 
 def bar(frame):
@@ -297,7 +309,7 @@ class Book:
             if len(old) <= HEAD or cv2.absdiff(old[HEAD + 15:], face[HEAD + 15:]).mean() > 6:  # another level by now
                 self._keep(best, face)
             return best
-        name = f'tsum{len(self.tsums) + 1}'
+        name = f'tsum{max([int(n[4:]) for n in self.tsums], default=0) + 1}'
         self.tsums.append(name)
         self._keep(name, face)
         return name
@@ -307,6 +319,14 @@ class Book:
         cv2.imwrite(str(self.folder / f'{name}.png'), face)
         self._faces[name] = face
         self.levels.pop(name, None)  # has to be read
+
+    def forget(self, name, condition):
+        """It isn't in the list of the Tsums that fit this."""
+        lists = [m['tsums'] for some in self.missions.values() for m in some if m['condition'] == condition]
+        for names in [self.fits.get(condition, []), *lists]:
+            while name in names:
+                names.remove(name)
+        self.save()
 
     def fitting(self, number):
         """[(Tsum, how many open missions of the card it fits)], the best first."""
@@ -457,6 +477,10 @@ def choose(cards, missions, reward='skill_ticket', hardest=5, order='easy'):
 # -- walking through the pages ------------------------------------------------------------------------------------
 class Lost(Exception):
     """A page looks different from what is expected."""
+
+
+class NotThere(Lost):
+    """The Tsum isn't in that list. It is taken off, so that another one is chosen."""
 
 
 class Reader:
@@ -747,7 +771,8 @@ class Reader:
             if place:
                 break
         else:
-            raise Lost('The chosen Tsum is not in the list.')
+            self.book.forget(name, mission['condition'])
+            raise NotThere('The chosen Tsum is not in the list.')
         self.tap(place, 0.2)
         if self.soon(can_set, 1.5):  # otherwise it is the own one already
             self.tap(SET, 0.2)

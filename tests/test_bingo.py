@@ -518,6 +518,46 @@ def test_a_tsum_that_can_not_be_set_is_tried_again_from_the_home_page(monkeypatc
         assert calls == ['goHome', 'card 25', 'start']
 
 
+def test_the_own_tsum_is_the_same_on_its_orange_background():
+    """Below them other backgrounds: four times the same Tsum, three times another costume."""
+    own, others = (np.hsplit(row, 7) for row in np.vsplit(cv2.imread(str(SCREENS / 'bingo_heads.png')), 2))
+    same = [bingo.same_face(one, other) < bingo.SAME_TSUM for one, other in zip(own, others)]
+    assert same == [True] * 4 + [False] * 3
+    assert all(bingo.same_face(own[i], others[j]) > bingo.SAME_TSUM for i in range(7) for j in range(7) if i != j)
+
+
+def test_a_new_tsum_never_gets_the_name_of_another_one(tmp_path):
+    heads = np.hsplit(np.vsplit(cv2.imread(str(SCREENS / 'bingo_heads.png')), 2)[1], 7)
+    book = bingo.Book(tmp_path)
+    assert [book.know(head) for head in heads[:3]] == ['tsum1', 'tsum2', 'tsum3']
+    book.tsums.remove('tsum2')
+    book._looks.pop('tsum2')
+    assert book.know(heads[3]) == 'tsum4' and book.know(heads[2]) == 'tsum3'
+
+
+def test_a_tsum_that_is_not_in_the_list_is_taken_off_and_another_one_is_chosen(monkeypatch, tmp_path):
+    reader = Played([{**mission(1, ['a', 'b'], 'coins'), 'short': 'x'}])
+    book = bingo.Book(tmp_path)
+    book.missions, book.fits, book.levels = reader.book.missions, {'x': ['a', 'b'], 'y': ['a']}, {'a': 50, 'b': 5}
+    book.missions['34'] = [mission(4, ['a', 'c']), {**mission(5, ['a']), 'condition': 'y'}]
+    reader.book.forget, reader.book.levels = book.forget, book.levels
+    right, calls = reader.set_tsum, []
+
+    def set_tsum(one, name):
+        if name == 'a':
+            book.forget(name, one['condition'])
+            raise bingo.NotThere('The chosen Tsum is not in the list.')
+        right(one, name)
+
+    reader.set_tsum, reader.go_to = set_tsum, lambda number: None
+    monkeypatch.setattr(GameTask.GameTask, 'run_script', lambda self, device, values, function='start', rounds=0: calls.append(function))
+    task = BingoTask.BingoTask(executor=SimpleNamespace(scene=None, locale='en_US'), app=None)
+    task.config, task.log_info, task.reader = dict(task.default_config), lambda message: None, reader
+    assert task.play_round(None, {}, 25) == [] and calls == ['goHome']  # not played
+    assert book.fits == {'x': ['b'], 'y': ['a']} and [m['tsums'] for m in book.missions['34']] == [['c'], ['a']]
+    assert len(task.play_round(None, {}, 25)) == 1 and reader.did == ['b']
+
+
 @pytest.mark.parametrize('level, gained, did', [(50, 5, ['a']), (50, 0, ['a', 'a']), (7, 5, ['a', 'a'])])
 def test_the_own_tsum_is_not_set_again(monkeypatch, level, gained, did):
     """Only if it can still get stronger, or if a round didn't count: then it may be another one."""
