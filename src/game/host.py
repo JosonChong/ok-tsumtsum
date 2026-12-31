@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 import quickjs
 
-from src.game import buttons, coins
+from src.game import buttons, coins, store
 from src.game.board import GLOWING, SIZE, Board, around_ice, find_bubbles, find_circles, in_ice, in_sight, is_frozen, is_red, linked, longer_chain, longest_chain, length, sizes, taken_along, way_around, neighbours, new_coins, not_missed, plan_any, plan_chains, with_coin, with_saved
 from src.game.coins import Rounds
 from src.game.images import ImageStore, crop_resize
@@ -165,6 +165,7 @@ class Host:
             '__pauseButton': lambda: buttons.pause(self.device.screenshot()),
             '__button': lambda says: self.place(buttons.find(self.device.screenshot(), says)),
             '__rewardMarks': lambda: json.dumps([dict(zip('xy', p)) for p in buttons.reward_marks(self.device.screenshot())]),
+            '__storeBoxes': lambda: json.dumps(store.boxes(self.device.screenshot())),
             '__newRound': self.new_round,
             '__endRound': self.end_round,
             '__lockSeen': self.lock_seen,

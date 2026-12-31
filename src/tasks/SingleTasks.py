@@ -9,6 +9,9 @@ from src.tasks.GameTask import (BETTER, COINS, MAX_RESTARTS, MEMORY, MINUTES, OV
 HEARTS = ('receiveHeartsOneByOne', 'receiveAllHearts', 'sendHeartsAuto')
 PULLS = 'Number Of Tsums To Pull'
 TEN = 'Buy 10 At Once'
+BOX = 'Box'
+BOXES = {'Selected By The Game': '', 'Premium Box': 'premium', 'Premium Box+': 'premium_plus',
+         'Happiness Box': 'happiness', 'Event Box': 'event', 'Second Event Box': 'event2'}
 
 
 class PlayTask(GameTask):
@@ -61,9 +64,11 @@ class PullTask(GameTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = 'Pull Tsums'
-        self.description = ('Spends coins: keeps buying the box selected in the store until it is sold out, coins '
-                            'run out or you stop it.')
+        self.description = ('Spends coins: keeps buying one box in the store until it is sold out, coins run out '
+                            'or you stop it.')
         self.icon = Icon.SYNC
+        self.add_setting(BOX, 'Selected By The Game', 'An event box is any box that is not one of the three regular ones. '
+                         'The second one is for when the store has two, from the left. Never buys from another box.', BOXES)
         self.add_setting(PULLS, 0, 'Stops after this many. 0 = no limit.')
         self.add_setting(TEN, True, 'Where the store offers it (300,000 coins). Off = one at a time.')
 
@@ -71,6 +76,7 @@ class PullTask(GameTask):
         # Not playing, so the check for a stuck game must be off; pullTsums() notices that itself.
         result = self.run_game({**self.script_settings(), 'autoPlayGame': False,
                                 'pullLimit': max(int(self.config.get(PULLS)), 0),
+                                'pullBox': BOXES[self.config.get(BOX)],
                                 'pullTen': bool(self.config.get(TEN))}, 'pullTsums')
         self.alert(self.translated(result))
 

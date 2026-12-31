@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from src.config import config
-from src.game import bingo_words, bluestacks, buttons, coins, settings
+from src.game import bingo_words, bluestacks, buttons, coins, settings, store
 from src.game.board import GLOWING, Board, around_ice, find_bubbles, find_circles, glowing, in_ice, in_sight, longer_chain, neighbours, new_coins, not_missed, plan_any, plan_chains, with_coin, with_saved
 from src.game.device import Device, DeviceError, decode_screencap
 from src.game.host import ROOT, Host, ScriptError
@@ -445,6 +445,36 @@ def test_pull_until_nothing_is_left(tmp_path, limit, steps, reason, pulled):
     assert device.wrong == []
 
 
+@pytest.mark.parametrize('screen, kinds, selected', [
+    ('store_premium_jp.png', ['premium_plus', 'premium', 'event', 'happiness'], 1),
+    ('store_capsule_jp.png', ['premium_plus', 'premium', 'event', 'happiness'], 2),
+    ('store_select_jp.jpg', ['premium_plus', 'premium', 'event', 'happiness'], 1),  # a golden box as the event box
+    ('store_sold_out_jp.png', ['premium', 'happiness'], 0)])
+def test_boxes_in_the_store(screen, kinds, selected):
+    boxes = store.boxes(cv2.imread(str(SCREENS / screen)))
+    assert [box['kind'] for box in boxes] == kinds
+    assert [box['selected'] for box in boxes] == [i == selected for i in range(len(kinds))]
+    assert all(box['far'] < 20 if box['kind'] != 'event' else box['far'] > 40 for box in boxes)
+
+
+@pytest.mark.parametrize('box, steps, reason, pulled', [
+    ('event', [('store_premium_jp', (673, 1330))] + CAPSULE + [('store_capsule_jp', None)], 'reached the number', 1),
+    ('premium', [('store_capsule_jp', (407, 1330))] + ONE + [('store_premium_jp', None)], 'reached the number', 1),
+    # The game selects another box again after the first pull.
+    ('event', CAPSULE + [('store_premium_jp', (673, 1330))] + CAPSULE + [('store_capsule_jp', None)], 'reached the number', 2),
+    ('event', [('store_sold_out_jp', None)], 'not in the store', 0),
+    ('event2', [('store_capsule_jp', None)], 'not in the store', 0),
+    ('premium', [('store_sold_out_jp', None)], 'sold out', 0)])
+def test_pulls_only_from_the_chosen_box(tmp_path, box, steps, reason, pulled):
+    device = FakeStore(steps)
+    values = {s.key: s.default for s in settings.load()[1]}
+    values.update(jpVersion=True, langTaiwan=False, pullTen=True, pullLimit=pulled or 1, pullBox=box)
+    result = make_host(tmp_path, device).run(
+        f'Tsum.prototype.goTsumsPage = function () {{}}; pullTsums({json.dumps(values)})')
+    assert reason in result and f'Pulled {pulled}.' in result
+    assert device.wrong == []
+
+
 def app_tasks():
     tasks = {}
     executor = SimpleNamespace(scene=None, get_task_by_class_name=tasks.get)
@@ -465,6 +495,7 @@ def test_tasks_have_their_own_settings_and_do_only_their_part():
     tasks['PlayTask'].config['Skill Waiting time (sec)'] = 5
     tasks['HeartsTask'].config['Auto Send Hearts'] = True
     tasks['PullTask'].config[SingleTasks.PULLS] = 30
+    tasks['PullTask'].config[SingleTasks.BOX] = 'Event Box'
 
     def run(name):
         calls = []
@@ -479,6 +510,7 @@ def test_tasks_have_their_own_settings_and_do_only_their_part():
     assert play['autoPlayGame'] and play['skillWaitingTime'] == 5 and not any(play[key] for key in SingleTasks.HEARTS)
     assert not hearts['autoPlayGame'] and hearts['sendHeartsAuto']
     assert pull[1] == 'pullTsums' and pull[0]['pullLimit'] == 30 and pull[0]['pullTen']
+    assert pull[0]['pullBox'] == 'event'
     assert not pull[0]['autoPlayGame']  # else the watchdog restarts the game
 
 

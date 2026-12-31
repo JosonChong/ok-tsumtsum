@@ -1,6 +1,6 @@
-// Pulls Tsums from the box that is selected in the store, 10 at a time where possible, until nothing
-// is left to pull. Returns why it stopped. Takes the settings of start(),
-// pullLimit (0 = none) and pullTen.
+// Pulls Tsums from one box in the store, 10 at a time where possible, until nothing is left to pull.
+// Returns why it stopped. Takes the settings of start(), pullLimit (0 = none), pullTen and pullBox:
+// a kind of store.py, 'event2' for the second event box, or '' for the one the game selects.
 function pullTsums(settings) {
   var RESULTS = ['BoxPurchasedPage', 'FriendInfo', 'ClosePage'];
   var result = '', pulled = 0, failures = 0, useTen = settings['pullTen'];
@@ -23,6 +23,14 @@ function pullTsums(settings) {
     return yellow.length >= 3 ? {x: 908, y: 605} : null;
   }
 
+  // The chosen box in the store, null if it isn't there.
+  function chosenBox() {
+    var second = settings['pullBox'] === 'event2';
+    return JSON.parse(__storeBoxes()).filter(function (box) {
+      return box.kind === (second ? 'event' : settings['pullBox']);
+    })[second ? 1 : 0] || null;
+  }
+
   function finish(reason) {
     result = 'Pulling finished: ' + reason + ' Pulled ' + pulled + '.';
   }
@@ -31,12 +39,27 @@ function pullTsums(settings) {
   function pull() {
     if (ts.findPage(1, 200) === 'GamePause') return finish('a game is paused, end it first.');
     ts.goTsumsPage();
-    var before = pulled, idle = 0, soldOut = 0, bought = 0, amount = 0;  // amount: asked for, not confirmed yet
+    var before = pulled, idle = 0, soldOut = 0, missing = 0, bought = 0, amount = 0;  // amount: asked for, not confirmed yet
     while (ts.isRunning && idle < 45) {
       var page = ts.findPageObject(1, 200), name = page === null ? '' : page.name;
       idle++;
       if (name === 'TsumTsumStorePage') {
         if (pulled >= limit) return finish('reached the number you set.');
+        if (settings['pullBox']) {  // never buys from another one
+          var box = chosenBox();
+          if (box === null || !box.selected) {
+            soldOut = 0;
+            if (box !== null) {
+              ts.tap(box);
+              ts.sleep(1000);
+            } else if (++missing === 6) {  // the store fades in
+              return finish('the chosen box is not in the store.');
+            }
+            ts.sleep(500);
+            continue;
+          }
+          missing = 0;
+        }
         var button = ts.getStoreBuyOneButton(page);
         if (button !== null) {
           soldOut = 0;
