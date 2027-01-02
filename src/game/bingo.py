@@ -651,15 +651,20 @@ class Reader:
             self.running = number, frame[NUMBERED].astype(np.int16)
             return frame
         self.tap(START, 1)
-        for _ in range(8):
+        idle = 0  # how often in a row nothing was there to answer
+        for _ in range(16):
             frame = self.look()
             if is_cards(frame) and is_running(frame) and (frame := self.wait(is_cards, HEADER)) is not None:
                 self.running = number, frame[NUMBERED].astype(np.int16)
                 return frame
             if not is_cards(frame) and (ok := buttons.find(frame, 'ok')) and buttons.find(frame, 'cancel'):
                 self.tap(ok, 1)  # "pause the current card?"
+                idle = 0
             elif not is_cards(frame) and is_mission(frame):  # played for the first time: "mission 1 clear"
                 self.tap((540, 430), 1)
+                idle = 0
+            elif (idle := idle + 1) % 3 == 0:  # the tap got lost, or a notice is in the way
+                self.tap(START if is_cards(frame) else [*buttons.ways_out(frame), buttons.Exit.ELSEWHERE[0]][0], 1)
             self.sleep(0.7)
         raise Lost('Could not start the bingo card.')
 

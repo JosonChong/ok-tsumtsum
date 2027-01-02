@@ -246,6 +246,27 @@ def test_a_card_that_was_never_played(reader):
     assert bingo.is_running(reader.go_to(3)) and game.page == 'card3'
 
 
+@pytest.mark.parametrize('lost', ['start', 'ok', 'notice'])
+def test_a_card_starts_although_a_tap_is_lost_or_a_notice_comes(reader, lost):
+    reader.cards()
+    game, tap, left = reader.device, reader.device.touch_down, [1]
+    game.pictures['notice'] = cv2.imread(str(SCREENS / 'ten_refused_jp.png'))  # without a button
+
+    def touch(x, y):
+        if game.page == 'notice':
+            game.page = 'card3'  # wherever it is tapped
+        elif left[0] and (game.page == 'confirm' if lost == 'ok' else game.page == 'card3' and abs(y - bingo.START[1]) < 60
+                          and abs(x - bingo.START[0]) < 60):
+            left[0] -= 1
+            if lost == 'notice':
+                game.page = 'notice'
+        else:
+            tap(x, y)
+
+    game.touch_down = touch
+    assert bingo.is_running(reader.go_to(3)) and game.active == 3 and left == [0]
+
+
 def test_the_last_mission_of_a_card(reader, monkeypatch):
     """The finished card leaves the list. The badge of a new event never stands still."""
     reader.cards()
